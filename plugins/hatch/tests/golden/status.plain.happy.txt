@@ -1,7 +1,5 @@
-Idea: Chore Chart — 2 of 4 built.
+Idea: Chore Chart — 2 of 4 built, 1 still to build.
 Your answer needed (1):
   Reset on Sunday — Reset on Sunday night, or Monday morning before school?
-Still to build (1):
-  Weekly scoreboard
 Live: https://chore-chart.vercel.app (shared 7 minutes ago)
 Waiting on you: 2 things to try. Say "let me try it" (or "status all" to list them).

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.47 — status in four lines (2026-11-29)
+
+- "Status" puts what is left to build in its first line as a count ("22 of 29 built, 6 still to build") and lists only
+  what needs you: your answers, things set aside and why, checks on your device, things to try. "Status all" still lists
+  everything.
+- "Not shared yet" shows only once something has passed its try.
+
 ## 0.0.46 — a status and a build summary you can read at a glance (2026-11-28)
 
 - The summary at the end of a build is a few lines: how many things were built, anything set aside or not finished and

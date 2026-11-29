@@ -1,7 +1,4 @@
-Idea: Chore Chart — 2 of 4 built.
-Still to build (1):
-  Weekly scoreboard
+Idea: Chore Chart — 2 of 4 built, 1 still to build.
 Set aside (1):
   Reset on Sunday
-Not shared yet — say "share it" when you want friends to see it.
 Waiting on you: 2 things to try. Say "let me try it" (or "status all" to list them).

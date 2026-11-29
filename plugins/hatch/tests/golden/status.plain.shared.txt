@@ -1,9 +1,6 @@
-Idea: Chore Chart — 1 of 5 built.
+Idea: Chore Chart — 1 of 5 built, 2 still to build. Say "status all" to list them.
 Your answer needed (1):
   Reset on Sunday — Reset on Sunday night, or Monday morning before school?
-Still to build (2):
-  Tick a chore done
-  Weekly scoreboard
 To check on your device (1):
   On the iPad
 Live: https://chore-chart.vercel.app (shared 7 minutes ago)

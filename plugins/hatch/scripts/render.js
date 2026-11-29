@@ -680,7 +680,9 @@ function statusPlain(c, a, items, waiting, live, lastShared, out) {
     else if (st === 'tried') by.tried.push(i);
   }
   const built = by.toTry.length + by.tried.length;
-  if (items.length) out[0] += ' — ' + (built ? built + ' of ' + items.length + ' built.' : 'nothing built yet (' + plural(items.length, 'thing') + ' planned).');
+  const toBuild = by.left.length && !a.all ? ', ' + by.left.length + ' still to build' : '';   // a count; "status all" lists them
+  if (items.length) out[0] += ' — ' + (built ? built + ' of ' + items.length + ' built' + toBuild + '.' : 'nothing built yet (' + plural(items.length, 'thing') + ' planned).')
+    + (!a.all && !by.toTry.length && (by.left.length || by.tried.length) ? ' Say "status all" to list them.' : '');
   const section = (head, list, line) => {
     if (!list.length) return;
     out.push(head + ' (' + list.length + '):');
@@ -689,7 +691,7 @@ function statusPlain(c, a, items, waiting, live, lastShared, out) {
   const asked = new Map(waiting.map((h) => [h.i, c.blob(h.f.blob)]));
   const heldIds = by.held.map((i) => i.id).concat(waiting.map((h) => h.i).filter((id) => !by.held.some((i) => i.id === id)));
   section('Your answer needed', heldIds, (id) => c.title(id) + (asked.get(id) ? ' — ' + asked.get(id) : ''));
-  section('Still to build', by.left, (i) => {
+  section('Still to build', a.all ? by.left : [], (i) => {
     const stuck = c.statusOf(i) === 'queued' ? (i.depends || []).map((d) => items.find((x) => x.id === d)).filter((d) => d && c.statusOf(d) === 'blocked') : [];
     return i.title + (c.statusOf(i) === 'building' && live.length ? ' (building now)' : '')
       + (stuck.length ? ' — waits for "' + stuck.map((d) => d.title).join('", "') + '", which was set aside' : '');
@@ -708,7 +710,8 @@ function statusPlain(c, a, items, waiting, live, lastShared, out) {
     section('Built, to try', by.toTry, (i) => i.title);
     section('Finished and tried', by.tried, (i) => i.title);
   }
-  out.push(lastShared ? 'Live: ' + lastShared.f.url + ' (shared ' + c.ago(lastShared.ts) + ')' : c.w.notShared);
+  if (lastShared) out.push('Live: ' + lastShared.f.url + ' (shared ' + c.ago(lastShared.ts) + ')');
+  else if (a.all || by.tried.length) out.push(c.w.notShared);                  // sharing only matters once something passed its try
   const trying = live.some((run) => c.runs.get(run)[0].f.skill === 'try');
   if (by.toTry.length) out.push(trying ? c.w.tryAnswer : (a.all ? c.w.toTry(by.toTry.length) : c.w.toTry(by.toTry.length).replace(/\.$/, ' (or "status all" to list them).')));
   else if (trying) out.push(c.w.tryAnswer);
