@@ -1214,3 +1214,32 @@ test('the cost limits are the person\'s: shown, raised, switched off and put bac
   assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).caps_set, undefined, 'back on the defaults, it follows them again');
   assert.notEqual(B(h, dir, ['limits', '--item', 'lots']).code, 0);
 });
+
+test('lanes follow the computer\'s memory: one per 4 GB, at most 8, raised only on the person\'s word', () => {
+  const h = home();
+  const dir = agreedIdea(h, 'Lanes', ITEMS.slice(0, 1));
+  const f = path.join(dir, '.cohdit', 'config.json');
+  assert.match(B(h, dir, ['limits']).out, /Built at once: up to 3 \(this computer can take 4\)\.$/m, 'the harness pins a 16 GB computer');
+  assert.match(B(h, dir, ['limits', '--lanes', '4']).out, /^Changed\. [\s\S]*Built at once: up to 4 \(this computer can take 4\)/);
+  assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).caps.lanes, 4);
+  const big = B(h, dir, ['limits', '--lanes', '5']);
+  assert.equal(big.code, 0, big.err);
+  assert.match(big.out, /^This computer has 16 GB of memory, enough to build 4 things at once \(each needs about 4 GB\)\. Nothing changed\./);
+  assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).caps.lanes, 4, 'more than the computer carries changes nothing');
+  assert.notEqual(B(h, dir, ['limits', '--lanes', 'lots']).code, 0);
+  assert.match(B(h, dir, ['limits', '--lanes', 'default']).out, /Built at once: up to 3 /);
+  const was = process.env.COHDIT_MEM_GB;
+  try {
+    const cfg = { caps: { lanes: 99 } };
+    const spec = { items: Array.from({ length: 12 }, (_, k) => ({ id: 'ITEM-' + k, title: 't' + k })) };
+    const status = new Map(spec.items.map((i) => [i.id, 'queued']));
+    for (const [gb, want] of [['8', 2], ['16', 4], ['64', 8], ['512', 8], ['2', 1]]) {
+      process.env.COHDIT_MEM_GB = gb;
+      assert.equal(bdl.laneCount(cfg, spec, status, null), want, gb + ' GB');
+    }
+    process.env.COHDIT_MEM_GB = '64';
+    assert.equal(bdl.laneCount({ caps: { lanes: 3 } }, spec, status, null), 3, 'a big computer keeps the person\'s own number');
+  } finally {
+    if (was === undefined) delete process.env.COHDIT_MEM_GB; else process.env.COHDIT_MEM_GB = was;
+  }
+});

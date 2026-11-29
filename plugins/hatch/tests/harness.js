@@ -20,6 +20,7 @@ const S = path.join(P, 'scripts');         // scripts/
 const NOW = '2026-11-01T10:00:00Z';
 
 const ENV = Object.assign({}, process.env, {
+  COHDIT_MEM_GB: '16',                                     // a 16 GB computer: four lanes at most, on any machine
   COHDIT_HOST: 'testhost', COHDIT_NOW: NOW, COHDIT_PLUGIN_VERSION: '0.0.1', LC_ALL: 'C',
   GIT_AUTHOR_DATE: NOW, GIT_COMMITTER_DATE: NOW,          // git's clock is Hatch's clock, so a claim's age means what it says
   GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t',

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.48 — more things built at once on a computer with more memory (2026-11-30)
+
+- How many things a build makes at once now follows your computer's memory: one per 4 GB, up to 8. A 16 GB computer
+  can take 4, a 32 GB one 8. The default stays 3.
+- Say "build 5 at once" (or "back to normal") to change it. Asking for more than your computer can take changes nothing
+  and says why.
+
 ## 0.0.47 — status in four lines (2026-11-29)
 
 - "Status" puts what is left to build in its first line as a count ("22 of 29 built, 6 still to build") and lists only

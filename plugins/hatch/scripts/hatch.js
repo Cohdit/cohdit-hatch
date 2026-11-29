@@ -31,8 +31,9 @@
  *   hatch.js mock agree                 the person signed it off: committed, recorded; build may start
  *   hatch.js build open [--dir d | --name n] [--items N|all] [--only bugs|things] [--for <minutes>] [--budget <dollars>]
  *                                       start (or resume) the unattended run: checks, skeleton, GitHub
- *   hatch.js build limits [--item <dollars|off|default>] [--run <dollars|off|default>]
- *                                      show or change the cost limits (only on the person's word)
+ *   hatch.js build limits [--item <dollars|off|default>] [--run <dollars|off|default>] [--lanes <n|default>]
+ *                                      show or change the cost limits and how many things are built at once
+ *                                      (lanes: up to one per 4 GB of this computer's memory, at most 8; only on the person's word)
  *   hatch.js build next                 pick the next thing; writes the maker's brief (item= brief= on stderr)
  *   hatch.js build verify               run the checks (the maker calls this)
  *   hatch.js build commit -m <msg>      the gate: checks, then commit only on pass (the maker's only way)
@@ -790,16 +791,35 @@ function buildLimits(dir, rest) {
     else return fail(flag + ' takes whole dollars from 1, off, or default');
     changed = true;
   }
-  if (changed) {
+  const max = bd.lanesMax();
+  const lanes = opt(rest, '--lanes');                            // things built at once: up to what this computer's memory carries
+  let lanesChanged = false;
+  if (lanes !== undefined && lanes !== null) {
+    if (lanes === 'default') caps.lanes = bd.DEFAULT_CAPS.lanes;
+    else if (/^[1-9]\d?$/.test(String(lanes)) && Number(lanes) <= max) caps.lanes = Number(lanes);
+    else if (/^[1-9]\d?$/.test(String(lanes))) {
+      process.stdout.write('This computer has ' + bd.memGb() + ' GB of memory, enough to build ' + max + (max === 1 ? ' thing' : ' things') + ' at once (each needs about '
+        + bd.GB_PER_LANE + ' GB). Nothing changed.\n');
+      hint('dir', dir);
+      return 0;
+    } else return fail('--lanes takes a whole number from 1 to ' + max + ', or default');
+    lanesChanged = true;
+  }
+  if (changed || lanesChanged) {
     raw.caps = Object.assign({}, raw.caps || {});
-    for (const k of bd.USD_CAPS) raw.caps[k] = caps[k];
-    raw.caps_set = bd.USD_CAPS.some((k) => caps[k] !== bd.DEFAULT_CAPS[k]);   // back to both defaults: follow future defaults again
-    if (!raw.caps_set) { for (const k of bd.USD_CAPS) delete raw.caps[k]; delete raw.caps_set; }
+    if (changed) {
+      for (const k of bd.USD_CAPS) raw.caps[k] = caps[k];
+      raw.caps_set = bd.USD_CAPS.some((k) => caps[k] !== bd.DEFAULT_CAPS[k]);   // back to both defaults: follow future defaults again
+      if (!raw.caps_set) { for (const k of bd.USD_CAPS) delete raw.caps[k]; delete raw.caps_set; }
+    }
+    if (lanesChanged) raw.caps.lanes = caps.lanes;
+    if (!Object.keys(raw.caps).length) delete raw.caps;
     bd.saveCfg(dir, raw);
   }
   const show = (v) => (capOn(v) ? 'about ' + v + ' dollars at list prices' : 'none');
-  process.stdout.write((changed ? 'Changed. ' : '') + 'Cost limits for ' + (raw.name || 'this idea') + ': each thing ' + show(caps.usd_per_item)
-    + '; each run ' + show(caps.usd_per_run) + '.\n');
+  const atOnce = Math.max(1, Math.min(max, Number(caps.lanes) || 1));
+  process.stdout.write((changed || lanesChanged ? 'Changed. ' : '') + 'Cost limits for ' + (raw.name || 'this idea') + ': each thing ' + show(caps.usd_per_item)
+    + '; each run ' + show(caps.usd_per_run) + '. Built at once: up to ' + atOnce + ' (this computer can take ' + max + ').\n');
   hint('dir', dir);
   return 0;
 }

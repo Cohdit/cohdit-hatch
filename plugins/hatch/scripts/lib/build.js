@@ -56,7 +56,18 @@ const DEFAULT_ITEMS = 10;
 // measured 2026-11-27), with room to finish; the person may change them (`build limits`).
 const DEFAULT_CAPS = { items_per_run: DEFAULT_ITEMS, usd_per_run: 50, rounds_per_item: 3, restarts: 1, usd_per_item: 10, minutes_per_item: 40, lanes: 3 };
 const USD_CAPS = ['usd_per_item', 'usd_per_run'];
-const LANES_MAX = 3;                             // makers at once: the person's plan, their computer, and clashes all grow with it
+// Makers at once. Each lane is a whole copy of the app running its own tests, build and browser checks, so the
+// computer's memory sets how many fit: one per GB_PER_LANE. LANES_CEILING bounds what memory alone would allow,
+// because clashes and the person's usage limit grow with every lane too.
+const GB_PER_LANE = 4;
+const LANES_CEILING = 8;
+/** The most lanes this computer can carry. COHDIT_MEM_GB stands in for its memory (tests pin it). */
+function lanesMax() {
+  const gb = Number(process.env.COHDIT_MEM_GB) || os.totalmem() / 2 ** 30;
+  return Math.max(1, Math.min(LANES_CEILING, Math.floor(gb / GB_PER_LANE)));
+}
+/** This computer's memory in whole GB, for the person to read. */
+function memGb() { return Math.round(Number(process.env.COHDIT_MEM_GB) || os.totalmem() / 2 ** 30); }
 const DEFAULT_VERIFY = 'npm test && npm run build';
 const LONG_MS = 9 * 60000;                       // one verify, one scaffold step: under Claude Code's limit for a call
 const NET_MS = 120000;                           // one fetch, one push
@@ -750,16 +761,16 @@ function removeSideCopy(dir) {
   git(['branch', '-q', '-D', mb], root, false);
 }
 
-// --- lanes: one run, up to LANES_MAX makers at once ---------------------------------------------------
+// --- lanes: one run, up to lanesMax() makers at once --------------------------------------------------
 //
 // The lead is the working copy `build open` was called in; each other lane is a side copy beside it
 // with an active run of its own that shares the lead's run id. All lanes write to the one spool (it
 // sits in the shared git folder), only the lead lands the ledger, and every finished thing reaches the
 // shared main one at a time through the gate's fast-forward push. Lanes need the shared copy.
 
-/** How many lanes this run may use: the cap, at most LANES_MAX, and never more than there is to build. */
+/** How many lanes this run may use: the cap, at most what this computer carries, and never more than there is to build. */
 function laneCount(cfg, spec, status, want) {
-  const cap = Math.max(1, Math.min(LANES_MAX, Number((cfg.caps || {}).lanes) || 1));
+  const cap = Math.max(1, Math.min(lanesMax(), Number((cfg.caps || {}).lanes) || 1));
   const left = spec.items.filter((i) => !i.device && status.get(i.id) === 'queued' && wanted(want, i)).length;
   const asked = want && want.items ? want.items : Infinity;
   return Math.max(1, Math.min(cap, left, asked));
@@ -1285,6 +1296,6 @@ module.exports = {
   git, gitNet, hasRemote, headSha, fullSha, currentBranch, isPrimary, mainBranch, resetTree, dirtyPaths, fetch, remoteMain, toMain, rebaseOnto, fastForward, baseSha, startBase, keepWork, pushMain, commitLedger, landMain, land, agentModel,
   active, saveActive, isLive, setPointer, clearPointer, newRunId, runStart, stopBefore, abandon,
   allRecords, itemStatus, lastFailNote, TRIED_AGAIN, branchFor, remoteClaims, candidates, startItem, claim, releaseClaim, writeNote, writeMeasured, markWords, readNote,
-  scaffold, ensureRepo, fetchIdea, workDir, sideCopy, laneCount, installDeps, openLanes, laneGroup, homeDir, LANES_MAX, findSideCopy, removeSideCopy, sweepSideCopies, brief, testerBrief, testerPath, baselineFor, expertSections, itemAbout, scanBrief, briefPath, diffPath, consultPath, scanPath, rolePath, writeRole, writeConsult, hatchCmd, refusalClause,
+  scaffold, ensureRepo, fetchIdea, workDir, sideCopy, laneCount, installDeps, openLanes, laneGroup, homeDir, lanesMax, memGb, GB_PER_LANE, findSideCopy, removeSideCopy, sweepSideCopies, brief, testerBrief, testerPath, baselineFor, expertSections, itemAbout, scanBrief, briefPath, diffPath, consultPath, scanPath, rolePath, writeRole, writeConsult, hatchCmd, refusalClause,
   parseReturn, makerReturn, checkerReturn, advisorReturn, risk, loadLenses, lensesFor, dependencies, coverage, ROLES,
 };
