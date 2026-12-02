@@ -1,0 +1,139 @@
+'use strict';
+/**
+ * limits.js — how much of the person's weekly Claude limit the work takes, for a person on a Claude plan.
+ *
+ * Claude Code tells only the status line how far into its limits the account is (`rate_limits.seven_day`
+ * and `five_hour`: a percent used and when it resets). Hatch puts a small recorder in front of the
+ * person's status line (statusline.js, copied to ~/.cohdit/limits/), which writes each reading here and
+ * then runs their own status line unchanged. A reading is a whole percent, too coarse to see one thing,
+ * so the rate is calibrated: a whole build moves the week by several points, and Hatch measures every
+ * helper's work (tokens, priced at the public list as a work score). Percent per unit of work, over the
+ * builds measured so far, turns any thing's work into its share of the week, to a tenth of a percent.
+ *
+ * Readings only go up within a week; other Claude windows open at the same time move them too, so a
+ * build's reading is an upper bound and the calibration drops builds far above the rest.
+ *
+ *   readings.jsonl  {ts, week, week_reset, five, five_reset}   appended on a change, and every 10 minutes
+ *   samples.json    {run: {work, pct, at}}                      one per measured build, from any project
+ *   wrap.json       {statusLine}                                the person's own status line, run after ours
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const HEARTBEAT_MS = 10 * 60000;    // statusline.js writes a reading at least this often while a window is open
+const GRACE_MS = 3 * 60000;         // a reading this soon after a build ends still belongs to it (the plan's count lags)
+const DEAD_MS = 25 * 60000;         // a build this long with no reading inside it: the recorder was not running
+const OUTLIER = 2.5;                // a build whose rate is this many times the median had other windows busy beside it
+const MIN_WORK = 0.5;               // a run under this much work is all rounding; it calibrates nothing
+
+function home() { return path.join(process.env.COHDIT_HOME || os.homedir(), '.cohdit', 'limits'); }
+function readingsPath() { return path.join(home(), 'readings.jsonl'); }
+function samplesPath() { return path.join(home(), 'samples.json'); }
+
+function readJson(f, dflt) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return dflt; } }
+
+/** Every reading, oldest first. A broken line is skipped. */
+function readings() {
+  let text = '';
+  try { text = fs.readFileSync(readingsPath(), 'utf8'); } catch (e) { return []; }
+  const out = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const r = JSON.parse(line);
+      if (r && typeof r.ts === 'string' && typeof r.week === 'number') out.push(r);
+    } catch (e) { /* a torn line from two windows writing at once */ }
+  }
+  return out.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+}
+
+const ms = (ts) => Date.parse(ts);
+
+/** How many points of the week went between t0 and t1 (ISO), from the readings, or null when it cannot be told:
+ *  no reading before the start in the same week, or none inside a long window (the recorder was not running).
+ *  A week that resets inside the window counts what was used after the reset as well. */
+function usedBetween(rs, t0, t1) {
+  const a = ms(t0), b = ms(t1);
+  if (!(a <= b)) return null;
+  let start = null;
+  for (const r of rs) { if (ms(r.ts) <= a) start = r; else break; }
+  if (!start || (start.week_reset && start.week_reset * 1000 <= a)) return null;
+  const inside = rs.filter((r) => ms(r.ts) > a && ms(r.ts) <= b + GRACE_MS);
+  if (!inside.length && b - a > DEAD_MS) return null;
+  let cur = start.week, reset = start.week_reset, pct = 0;
+  for (const r of inside) {
+    if (r.week_reset !== reset) { pct += r.week; reset = r.week_reset; cur = r.week; continue; }
+    if (r.week > cur) pct += r.week - cur;
+    cur = r.week;
+  }
+  return { pct, from: start.week, to: cur };
+}
+
+/** The newest reading, or null; `stale` when its week has already reset. */
+function latest(rs, nowMs) {
+  const r = rs.length ? rs[rs.length - 1] : null;
+  if (!r) return null;
+  return Object.assign({}, r, { stale: !!(r.week_reset && r.week_reset * 1000 <= nowMs) });
+}
+
+/** The builds measured on this computer, from every project: {run: {work, pct, at}}. */
+function samples() { return readJson(samplesPath(), {}) || {}; }
+
+/** Keep one build's measure. `work` is its list-price work score; a run with no readings is not kept. */
+function learn(run, t0, t1, work) {
+  if (!run || !(work > 0)) return null;
+  const used = usedBetween(readings(), t0, t1);
+  if (!used) return null;
+  const all = samples();
+  all[run] = { work: Math.round(work * 100) / 100, pct: used.pct, at: t1 };
+  try {
+    fs.mkdirSync(home(), { recursive: true });
+    const tmp = samplesPath() + '.' + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(all, null, 1) + '\n');
+    fs.renameSync(tmp, samplesPath());
+  } catch (e) { return null; }
+  return all[run];
+}
+
+/** Percent of the week per unit of work, from the samples: {mid, lo, hi, n} or null before any build was measured.
+ *  Each sample's two readings are whole percents, so each is off by up to one point either way: the range says so.
+ *  With three or more, a build far above the median had other windows busy beside it and is left out. */
+function rate(all) {
+  let list = Object.values(all || {}).filter((s) => s && s.work >= MIN_WORK && typeof s.pct === 'number' && s.pct >= 0);
+  if (!list.length) return null;
+  if (list.length >= 3) {
+    const rates = list.map((s) => s.pct / s.work).sort((x, y) => x - y);
+    const median = rates[Math.floor(rates.length / 2)];
+    if (median > 0) list = list.filter((s) => s.pct / s.work <= median * OUTLIER || s.pct < 2);
+  }
+  const W = list.reduce((t, s) => t + s.work, 0), P = list.reduce((t, s) => t + s.pct, 0), n = list.length;
+  if (P === 0 && n < 2) return null;                         // one quiet build says nothing yet
+  return { mid: P / W, lo: Math.max(0, P - n) / W, hi: (P + n) / W, n };
+}
+
+/** A share of the week, worded: "0.3%", "3.4%", "12%", "under 0.1%". */
+function fmt(p) {
+  if (p < 0.1) return 'under 0.1%';
+  if (p < 10) return (Math.round(p * 10) / 10) + '%';
+  return Math.round(p) + '%';
+}
+
+/** What `work` takes of the week at `r`: "about 3.4%" when the range is tight, else "2.8–4.1%". */
+function share(r, work) {
+  if (!r || !(work >= 0)) return null;
+  const mid = r.mid * work, lo = r.lo * work, hi = r.hi * work;
+  if (hi < 0.1) return 'under 0.1%';
+  if (mid > 0 && hi - lo <= mid * 0.4) return 'about ' + fmt(mid);
+  return fmt(lo).replace('%', '') + '–' + fmt(hi);
+}
+
+/** When the week resets, from `nowMs`: "in 3 days", "in 5 hours", "within the hour". No clock or time zone of its own. */
+function when(resetSec, nowMs) {
+  const h = (resetSec * 1000 - nowMs) / 3600000;
+  if (h < 1) return 'within the hour';
+  if (h < 36) return 'in ' + Math.round(h) + ' hours';
+  return 'in ' + Math.round(h / 24) + ' days';
+}
+
+module.exports = { home, readingsPath, samplesPath, readings, usedBetween, latest, samples, learn, rate, fmt, share, when, HEARTBEAT_MS, GRACE_MS };

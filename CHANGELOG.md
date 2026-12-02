@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.50 — builds that keep moving (2026-12-02)
+
+- What opens the most work is built first: a thing many others wait on (signing in, the main list) gets a builder
+  before one nothing waits on, so builders are not left idle behind it.
+- While the builder works, it checks only its own thing in the browser, and a failing check is not run twice. Each
+  try is much faster, and stays fast as the app grows. Before a thing lands, every browser check still runs, with a
+  second chance for a flaky one, so nothing it breaks elsewhere gets in.
+- A later review round checks that what it asked for was fixed, and asks for more only when a person would be
+  hurt. Work whose checks all pass is no longer set aside over new small points each round.
+- On a Claude plan, Hatch shows how much of your weekly Claude limit the work takes: each build ("This build used
+  about 6% of your weekly Claude limit"), each thing in it, the things left in "status", and the whole list before
+  "build all", against what is left of your week. It learns the rate from your own builds, so it fits your plan;
+  until it has measured one, it says only where your week stands. Setup adds a small recorder in front of your status
+  line to read the limit; your status line looks the same. "hatch limits off" takes it out.
+- A thing set aside because something on your computer is in the way (a setting, a table to make) is not tried again
+  on its own: it waits for you, and builds again when you say so.
+
 ## 0.0.49 — take a thing off the list (2026-12-02)
 
 - Say you no longer want a thing, or that a new one replaces it, and it comes off the list and out of the "still to

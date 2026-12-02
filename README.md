@@ -19,14 +19,17 @@ You need:
 - [Claude Code](https://claude.com/claude-code) installed and signed in to that account. It is a
   separate app from the Claude you may already use. There is a desktop app for Mac and Windows.
 
-A build uses a lot of your Claude plan. On a smaller plan Claude may pause you until your limit
+A build uses a lot of your Claude plan. Hatch tells you how much of your weekly limit each build took,
+and what the rest of your list will take. On a smaller plan Claude may pause you until your limit
 resets; nothing is lost, and Hatch carries on from where it stopped when you come back.
 
 What Hatch touches: it signs you in to two free accounts you own, GitHub, where your code is kept,
 and Vercel, where your link lives. It never sees or stores a password. Everything it builds is in
 your accounts and is yours. While it builds, it edits files inside its own Hatch folder on your computer
-without asking you each time; it touches nothing outside that folder. There are two kinds of idea it will
-not build; see the end of this page.
+without asking you each time; it touches nothing outside that folder. One exception: to read your weekly
+limit, setup puts a small recorder in front of Claude Code's status line (the only place Claude Code shows
+it). Your status line looks the same, and saying "stop recording my limit" takes it out. There are two kinds
+of idea it will not build; see the end of this page.
 
 ## Install
 

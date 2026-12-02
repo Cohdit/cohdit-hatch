@@ -25,7 +25,8 @@
  * plain. The level changes the words, never which facts reach the person.
  *
  * Inputs: <cohdit>/ledger/runs/*.jsonl, <cohdit>/ledger/blobs/*.txt, <cohdit>/spec.json,
- * data/codes.json, data/rails.json, data/prices.json and --now. No clock, no git, no network, no
+ * data/codes.json, data/rails.json, data/prices.json, ~/.cohdit/limits/ (the weekly-limit readings and the builds
+ * measured against them, lib/limits.js) and --now. No clock, no git, no network, no
  * locale. --now defaults to the clock only when not given; tests always pass it. Every sentence a
  * human reads comes from a template in codes.json or from this file's fixed strings — the model
  * never writes any of it. Golden tests in tests/golden/ freeze every view × level × fixture.
@@ -35,6 +36,7 @@ const path = require('path');
 const ml = require('./lib/ledger');
 const api = require('./lib/api');
 const cz = require('./lib/codes');
+const lim = require('./lib/limits');
 
 const LIVE_WINDOW_MIN = 20;     // a run with no RUN_END whose last event is older than this is dead
 const BEAT_WINDOW_MIN = 12;     // with a heartbeat: one tool call is at most 9 minutes (build.js LONG_MS), plus the agent's thinking
@@ -248,6 +250,57 @@ class Ctx {
     // An item's status is what the ledger says happened to it (one rule, lib/ledger.js itemStatus);
     // spec.json holds none.
     this.derived = ml.itemStatus(this.recs, this.spec.items || [], this.now);
+    // On a Claude plan: the weekly limit's readings and its rate per unit of work (lib/limits.js). Without them every
+    // view reads as before, in tokens and list prices.
+    this.week = lim.readings();
+    this.weekRate = lim.rate(lim.samples());
+  }
+
+  /** Each thing's work score (list-price dollars) in `recs`: Map item → usd. */
+  workByItem(recs) {
+    const out = new Map();
+    for (const r of recs) {
+      if (r.c !== 'USAGE' || !r.i || !r.f || !r.f.models) continue;
+      const c = ml.usageCost(r.f.models, this.prices);
+      if (c !== null) out.set(r.i, (out.get(r.i) || 0) + c);
+    }
+    return out;
+  }
+
+  /** What one build took of the weekly limit, measured by the readings across it (other windows open at the same time
+   *  count too), else from the calibrated rate; then each thing's share by its work. [] without either. */
+  weekRun(rs, usd, picked) {
+    if (!rs.length) return [];
+    const used = lim.usedBetween(this.week, rs[0].ts, rs[rs.length - 1].ts);
+    const r = this.weekRate;
+    let head = null;
+    if (used) head = 'This build used ' + (used.pct ? 'about ' + used.pct + '%' : 'under 1%') + ' of your weekly Claude limit (' + used.from + '% → ' + used.to + '%).';
+    else if (r && usd) head = 'This build used ' + lim.share(r, usd) + ' of your weekly Claude limit.';
+    if (!head) return [];
+    const work = this.workByItem(rs);
+    const each = picked.filter((i) => work.get(i) > 0).map((i) => {
+      const p = r ? lim.share(r, work.get(i)).replace(/^about /, '') : used && used.pct && usd ? lim.fmt(used.pct * work.get(i) / usd) : null;
+      return p ? this.title(i) + ' ' + p : null;
+    }).filter(Boolean);
+    return each.length > 1 || (each.length === 1 && picked.length === 1 && r) ? [head, 'Each thing: ' + each.join(', ') + '.'] : [head];
+  }
+
+  /** Where the week stands, and what the things left would take of it at what a finished thing took so far. Null
+   *  without a reading. */
+  weekStatus(left) {
+    const last = lim.latest(this.week, this.now.getTime());
+    if (!last) return null;
+    let line = 'Weekly Claude limit: ' + (last.stale ? 0 : last.week) + '% used' + (last.week_reset && !last.stale ? ', resets ' + lim.when(last.week_reset, this.now.getTime()) : '');
+    const r = this.weekRate;
+    if (r && left) {
+      const work = this.workByItem(this.recs);
+      const done = (this.spec.items || []).filter((i) => ['done', 'tried'].includes(this.statusOf(i)) && work.get(i.id) > 0).map((i) => work.get(i.id)).sort((x, y) => x - y);
+      if (done.length) {
+        const each = done[Math.floor(done.length / 2)];
+        line += '; the ' + plural(left, 'thing') + ' left take ' + lim.share(r, each * left) + ' (' + lim.share(r, each) + ' a thing so far)';
+      }
+    }
+    return line + '.';
   }
 
   /** What proves a finished thing, from its DONE record: its own new tests and the coverage of what it touched.
@@ -638,6 +691,8 @@ function viewStatus(c, a) {
     else if (st === 'tried') k.finished++;
   }
   if (items.length) out.push(w.counts(k));
+  const wk = c.weekStatus(k.left);
+  if (wk) out.push(wk);
   for (const i of items) {
     const st = c.statusOf(i);
     if (!a.all && st === 'tried') continue;                           // what is left is the point; a built thing still waits for your pass
@@ -683,6 +738,8 @@ function statusPlain(c, a, items, waiting, live, lastShared, out) {
   const toBuild = by.left.length && !a.all ? ', ' + by.left.length + ' still to build' : '';   // a count; "status all" lists them
   if (items.length) out[0] += ' — ' + (built ? built + ' of ' + items.length + ' built' + toBuild + '.' : 'nothing built yet (' + plural(items.length, 'thing') + ' planned).')
     + (!a.all && !by.toTry.length && (by.left.length || by.tried.length) ? ' Say "status all" to list them.' : '');
+  const wk = c.weekStatus(by.left.length);
+  if (wk) out.push(wk);
   const section = (head, list, line) => {
     if (!list.length) return;
     out.push(head + ' (' + list.length + '):');
@@ -768,6 +825,7 @@ function viewDigest(c, a) {
       out.push(c.line(push, kind, rs));
     }
     if (lastShared) out.push('Live: ' + lastShared.f.url);
+    out.push(...c.weekRun(rs, usd, picked));
     if (done && !stop.some((r) => r.f.cause === 'refused')) out.push(w.nextTry(done));
   } else if (skill === 'share') {
     // The link, what is still to check at it, what failed its try and is not rebuilt, what to do if it is
@@ -1059,6 +1117,7 @@ function viewScore(c, a) {
       + s.blocked + ' set aside, ' + plural(s.shared, 'link') + ' shared.'];
     if (s.done) {
       out.push('Claude used about ' + words(k.total) + ' tokens, about ' + words(k.per_done) + ' per finished thing (' + c.est(e.total_usd) + ').');
+      if (c.weekRate && e.total_usd) out.push('That is ' + lim.share(c.weekRate, e.total_usd) + ' of your weekly Claude limit, ' + lim.share(c.weekRate, e.total_usd / s.done) + ' a finished thing.');
       const fp = r.first_pass_rate;
       out.push('Right first time: ' + (fp !== null ? Math.round(fp * s.done) : 0) + ' of ' + s.done + '. Questions for you: ' + s.held + '.');
     } else {
@@ -1071,6 +1130,7 @@ function viewScore(c, a) {
     const out = ['Runs: ' + s.runs + ' · items done: ' + s.done + ' · blocked: ' + s.blocked + ' · held: ' + s.held + ' · published: ' + s.shared];
     if (s.done) {
       out.push('Tokens: ' + ml.fmtTokens(k.total) + ' total, ' + ml.fmtTokens(k.per_done) + ' per item ' + c.est(e.total_usd) + '; first-pass ' + pct(r.first_pass_rate) + '; ' + plural(r.rounds, 'fix round') + '.');
+      if (c.weekRate && e.total_usd) out.push('Weekly Claude limit: ' + lim.share(c.weekRate, e.total_usd) + ' in all, ' + lim.share(c.weekRate, e.total_usd / s.done) + ' per item.');
     } else {
       out.push('No items done yet; ' + ml.fmtTokens(k.total) + ' tokens so far ' + c.est(e.total_usd) + '.');
     }

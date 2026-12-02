@@ -447,12 +447,28 @@ function candidates(dir, spec, status, claims) {
   const st = status || itemStatus(dir, spec);
   const cl = claims || remoteClaims(dir);
   const done = new Set([...st.entries()].filter(([, s]) => s === 'done' || s === 'tried').map(([id]) => id));
-  return spec.items.filter((i) => {
+  const ready = spec.items.filter((i) => {
     if (st.get(i.id) !== 'queued' || i.device) return false;
     if (!(i.depends || []).every((d) => done.has(d))) return false;
     const c = cl.get(branchFor(i));
     return !c || c.age_h >= STALE_CLAIM_H;
   });
+  const w = waiting(spec.items);
+  return ready.map((i, n) => [i, n]).sort((a, b) => (w.get(b[0].id) - w.get(a[0].id)) || (a[1] - b[1])).map(([i]) => i);
+}
+
+/** For each thing, how many other things wait on it, directly or through others. The picker builds the thing that
+ *  opens the most work first, so lanes do not sit idle behind a long chain (list order breaks ties). */
+function waiting(items) {
+  const after = new Map(items.map((i) => [i.id, []]));
+  for (const i of items) for (const d of i.depends || []) if (after.has(d)) after.get(d).push(i.id);
+  const out = new Map();
+  for (const i of items) {
+    const seen = new Set(), todo = [...after.get(i.id)];
+    while (todo.length) { const x = todo.pop(); if (seen.has(x)) continue; seen.add(x); todo.push(...(after.get(x) || [])); }
+    out.set(i.id, seen.size);
+  }
+  return out;
 }
 
 /** The item's branch, on `base`, opened with a dated start commit: the claim's age is the age of that
@@ -1295,7 +1311,7 @@ module.exports = {
   cohditDir, notesDir, readCfg, saveCfg, level, blob, emit, spoolFile, flush,
   git, gitNet, hasRemote, headSha, fullSha, currentBranch, isPrimary, mainBranch, resetTree, dirtyPaths, fetch, remoteMain, toMain, rebaseOnto, fastForward, baseSha, startBase, keepWork, pushMain, commitLedger, landMain, land, agentModel,
   active, saveActive, isLive, setPointer, clearPointer, newRunId, runStart, stopBefore, abandon,
-  allRecords, itemStatus, lastFailNote, TRIED_AGAIN, branchFor, remoteClaims, candidates, startItem, claim, releaseClaim, writeNote, writeMeasured, markWords, readNote,
+  allRecords, itemStatus, lastFailNote, TRIED_AGAIN, branchFor, remoteClaims, candidates, waiting, startItem, claim, releaseClaim, writeNote, writeMeasured, markWords, readNote,
   scaffold, ensureRepo, fetchIdea, workDir, sideCopy, laneCount, installDeps, openLanes, laneGroup, homeDir, lanesMax, memGb, GB_PER_LANE, findSideCopy, removeSideCopy, sweepSideCopies, brief, testerBrief, testerPath, baselineFor, expertSections, itemAbout, scanBrief, briefPath, diffPath, consultPath, scanPath, rolePath, writeRole, writeConsult, hatchCmd, refusalClause,
   parseReturn, makerReturn, checkerReturn, advisorReturn, risk, loadLenses, lensesFor, dependencies, coverage, ROLES,
 };

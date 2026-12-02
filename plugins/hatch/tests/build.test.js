@@ -1006,6 +1006,20 @@ test('a thing that waits on a set-aside thing is not picked, and one that waits 
   assert.deepEqual(picked, ['ITEM-004'], 'only the thing whose need is done');
 });
 
+test('the picker builds first what opens the most work, list order breaking ties', () => {
+  const items = [
+    { id: 'ITEM-001', title: 'Settings', criteria: ['c'] },
+    { id: 'ITEM-002', title: 'Sign in', criteria: ['c'] },
+    { id: 'ITEM-003', title: 'Your list', criteria: ['c'], depends: ['ITEM-002'] },
+    { id: 'ITEM-004', title: 'One entry', criteria: ['c'], depends: ['ITEM-003'] },
+    { id: 'ITEM-005', title: 'Help page', criteria: ['c'] },
+    { id: 'ITEM-006', title: 'Export', criteria: ['c'], depends: ['ITEM-001'] },
+  ];
+  const status = new Map(items.map((i) => [i.id, 'queued']));
+  assert.deepEqual(bdl.candidates('/nowhere', { items }, status, new Map()).map((i) => i.id), ['ITEM-002', 'ITEM-001', 'ITEM-005']);
+  assert.deepEqual([...bdl.waiting(items)], [['ITEM-001', 1], ['ITEM-002', 2], ['ITEM-003', 1], ['ITEM-004', 0], ['ITEM-005', 0], ['ITEM-006', 0]]);
+});
+
 test('measured: a list screen reports what it sent; a bad entry is dropped, not fatal', () => {
   const r = bdl.makerReturn('```json\n' + JSON.stringify({ verdict: 'done', change: 'logic', criteria: [], measured: [
     { what: 'the runs list', rows: 200, kb: 42.5 }, { what: 'no rows', kb: 3 }] }) + '\n```');
@@ -1085,6 +1099,13 @@ test('the second pass: a thing set aside gets one fresh start with what stopped 
   B(h2, d2, ['next']);
   B(h2, d2, ['built', 'ITEM-001', '--return', '{"verdict":"blocked","blocked":{"reason":"ambiguous","text":"Which voice?"},"findings":[]}']);
   assert.equal(hintOf(B(h2, d2, ['next']), 'next'), 'close', 'a question for the person is not answered by trying again');
+
+  const h3 = home();
+  const d3 = agreedIdea(h3, 'Setting', ITEMS.slice(0, 1));
+  B(h3, d3, ['open']);
+  B(h3, d3, ['next']);
+  B(h3, d3, ['built', 'ITEM-001', '--return', '{"verdict":"blocked","blocked":{"reason":"env","text":"The test key is not in the settings"},"findings":[]}']);
+  assert.equal(hintOf(B(h3, d3, ['next']), 'next'), 'close', 'something on this computer in the way waits on the person, not a fresh builder');
 });
 
 test('the cost limit for one thing holds while the maker works: its spend is read at each check, the checks then refuse', () => {

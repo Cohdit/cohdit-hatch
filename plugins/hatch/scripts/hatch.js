@@ -14,7 +14,9 @@
  *                                      builder, tester, advisor, designer; sonnet, opus, haiku, fable, mine, default)
  *   hatch.js idea new <name> [--dir d]  start an idea: folder, draft, registry; begins the dream run
  *   hatch.js idea set [--dir d] --json <patch|->
- *   hatch.js idea change [--dir d] --json <patch|->   (agreed idea: add, edit, decisions, out, open_questions, look_from)
+ *   hatch.js limits [on|off]             how much of the weekly Claude limit the builds take; on/off puts the recorder in
+ *                                       front of the status line, or takes it out (setup puts it there)
+ *   hatch.js idea change [--dir d] --json <patch|->   (agreed idea: add, edit, remove, decisions, out, open_questions, look_from)
  *   hatch.js idea reopen [--dir d]                    (agreed idea: back to the interview, agree again)
  *                                       record what the interview learned; prints the one-line shape so far
  *   hatch.js idea show [--dir d] [--full]
@@ -115,6 +117,7 @@ const mk = require('./lib/mock');
 const ml = require('./lib/ledger');
 const cz = require('./lib/codes');
 const doc = require('./lib/doctor');
+const lim = require('./lib/limits');
 const tools = require('./lib/tools');
 const sp = require('./lib/spec');
 const bd = require('./lib/build');
@@ -187,6 +190,30 @@ function writeSetupRun(results) {
   return run;
 }
 
+/** The weekly-limit recorder in front of the status line (lib/limits.js): put there by setup and by every build, so a
+ *  computer that updated Hatch without running setup again has it too. Never stops either. */
+function ensureLimits() {
+  try {
+    if (doc.limitsInstalled()) return;
+    const r = doc.installLimits();
+    if (r === 'added') hint('limits', 'added');   // its own key: `hint` says what comes next
+  } catch (e) { /* the build goes on without the measure */ }
+}
+
+/** `limits`: where the week stands and what a build takes of it; `on`/`off` add or take out the recorder. */
+function cmdLimits(argv) {
+  const sub = argv[0] || 'show';
+  if (sub === 'on') { const r = doc.installLimits(); process.stdout.write(r === 'unreadable' ? 'Claude Code\'s settings file is not readable JSON; nothing was changed.\n' : 'The weekly limit is recorded from now on.\n'); return r === 'unreadable' ? 1 : 0; }
+  if (sub === 'off') { const r = doc.removeLimits(); process.stdout.write(r === 'removed' ? 'Stopped recording the weekly limit; your status line is as it was.\n' : 'It was not being recorded.\n'); return 0; }
+  if (sub !== 'show') return fail('limits needs on, off or nothing');
+  const rs = lim.readings(), last = lim.latest(rs, Date.now()), r = lim.rate(lim.samples());
+  if (!last) process.stdout.write(doc.limitsInstalled() ? 'No reading yet: it comes with Claude\'s next answer in a window, on a Claude plan.\n' : 'Not recorded. Say "set me up" to add it.\n');
+  else process.stdout.write('This week: ' + (last.stale ? '0' : last.week) + '% of your weekly limit used' + (last.week_reset ? ', resets ' + lim.when(last.week_reset, Date.now()) : '') + '.\n');
+  if (r) process.stdout.write('Measured over ' + r.n + ' build' + (r.n === 1 ? '' : 's') + ': ' + lim.share(r, 1) + ' of the week for each dollar of work at list prices.\n');
+  else if (last) process.stdout.write('A build is measured once it runs with the recorder on.\n');
+  return 0;
+}
+
 async function cmdSetup() {
   const run = doc.runner();
   const level = doc.ensureSettings();
@@ -198,6 +225,7 @@ async function cmdSetup() {
   // Anthropic's design plugin, for the mock-up's designer: added through Claude Code's own command; it is ready from the
   // next Claude session on. Never blocks setup when it cannot be added.
   if (!process.env.COHDIT_PROBES && !doc.designInstalled() && doc.installDesign()) hint('hint', 'design_added');
+  ensureLimits();
   const results = doc.checks(run);
   if (results.some((x) => x.name === 'gh_auth' && x.state === 'ok')) doc.ensureIdentity(run);
   if (results.some((x) => x.name === 'vercel_auth' && x.state === 'ok')) {
@@ -825,8 +853,10 @@ function buildLimits(dir, rest) {
   return 0;
 }
 
-/** Why a thing may be set aside and still go back on the list without asking the person: nothing in it waits on them. */
-const AUTO_RETRY = ['budget', 'other', 'env', 'dependency'];
+/** Why a thing may be set aside and still go back on the list without asking the person: nothing in it waits on them.
+ *  Not `env`: something on this computer is in the way (a missing setting, a table to make) until the person acts,
+ *  and a fresh builder meets the same wall. They say "try it again" once it is fixed. */
+const AUTO_RETRY = ['budget', 'other', 'dependency'];
 /** A thing set aside because its change clashed with another lane's: nothing is wrong with it, and the other work has landed since. */
 const CLASHED = /conflicts with this one/;
 
@@ -856,6 +886,19 @@ function typicalCost(dir, spec) {
   return costs[Math.floor(costs.length / 2)];
 }
 
+/** On a Claude plan with builds measured: what the things left take of the weekly limit, against what is left of it.
+ *  Null without a measure, and the dollar line is said instead. */
+function weekLine(each, n) {
+  const r = lim.rate(lim.samples()), last = lim.latest(lim.readings(), Date.now());
+  if (!r || !last || each === null) return null;
+  const left = last.stale ? 100 : Math.max(0, 100 - last.week);
+  const total = lim.share(r, each * n);
+  const over = r.mid * each * n > left;
+  return '- Building all ' + n + ' thing' + (n === 1 ? '' : 's') + ' left takes ' + total + ' of your weekly Claude limit (' + lim.share(r, each) + ' a thing so far). '
+    + 'You have ' + left + '% of this week left' + (last.week_reset ? ', and it resets ' + lim.when(last.week_reset, Date.now()) : '') + '.'
+    + (over ? ' It will not all fit: Claude pauses the build when the week runs out, and it carries on after the reset.' : '');
+}
+
 /** Said once when the person asks for everything, before they walk away: how much is left, what it may cost, what could
  *  stop it, and what it needs from them. It asks nothing; the build starts straight after. */
 function beforeYouGo(dir, spec, cfg, back) {
@@ -867,6 +910,7 @@ function beforeYouGo(dir, spec, cfg, back) {
   const $ = (n) => (n >= 10 ? Math.round(n) : Math.round(n * 10) / 10);
   const out = ['Before you go:'];
   if (!build.length) out.push('- Nothing is left to build.');
+  else if (weekLine(each, build.length)) out.push(weekLine(each, build.length));
   else {
     out.push('- Building all ' + build.length + ' thing' + (build.length === 1 ? '' : 's') + ' left'
       + (each !== null ? ', at about ' + $(each) + ' dollars each so far: about ' + $(each * build.length) + ' dollars in all at list prices.' : ', usually 2 to 5 dollars each at list prices.'));
@@ -883,7 +927,7 @@ function beforeYouGo(dir, spec, cfg, back) {
 
 /** The second pass: each thing set aside for a reason a fresh builder may get past goes back on the list, once
  *  (caps.restarts), unless it has already cost the limit for one thing. Returns how many went back. */
-const RETRIABLE = ['other', 'env'];
+const RETRIABLE = ['other'];   // not env: see AUTO_RETRY
 function secondPass(dir, home, cur, spec, status, cfg, lvl) {
   const all = bd.allRecords(home);
   let n = 0;
@@ -931,7 +975,7 @@ function blocked(dir, cur, item, lvl, reason, text, lead) {
 
 /** The checks, then the coverage the test run wrote against the project's floor: under it, the checks
  *  failed, and the maker is told which test to add. */
-function verifyNow(dir, cur, cfg, lvl, quiet) {
+function verifyNow(dir, cur, cfg, lvl, quiet, once) {
   const item = Object.keys(cur.open)[0] || null;
   const t0 = Date.now();
   const env = Object.assign({}, process.env, { PATH: tools.pathWithExtras(), CI: '1' });
@@ -949,7 +993,10 @@ function verifyNow(dir, cur, cfg, lvl, quiet) {
   if (rc === 0 && e2.enabled(cfg)) {                             // then every browser test, this thing's own held copy among them
     const placed = item ? e2.place(dir, item) : [];
     let res = null;
-    try { if (e2.hasSpecs(dir)) res = e2.run(dir, cfg); } finally { e2.clear(dir, placed); }
+    // The builder's own runs check this thing's browser test only; the commit gate runs every one, so nothing it
+    // breaks elsewhere lands. A full run grows with every thing built; the builder runs verify many times a thing.
+    const own = once && item ? e2.heldFiles(dir, item) : [];
+    try { if (e2.hasSpecs(dir)) res = e2.run(dir, cfg, own.length ? { once, files: own } : { once }); } finally { e2.clear(dir, placed); }
     if (res) {
       if (!res.error) { f.e2e = res.passed; f.e2e_fail = res.tests - res.passed; }
       if (!e2.green(res)) { rc = 1; f.rc = 1; tail = e2.record(res, item); }
@@ -1192,6 +1239,18 @@ function heldTestText(dir, item, o) {
   return '\n\n# The browser test this thing had to pass: ' + o.e2e.spec + '\n# The builder never saw it and cannot change it. It is not part of the change above.\n\n' + fs.readFileSync(f, 'utf8');
 }
 
+/** A second or later review: what the earlier round asked for, so the review settles instead of finding new things each
+ *  time. Measured: each round raised new must-fix items until the cap set aside work whose checks all passed. */
+function roundText(o, cfg) {
+  if (!o.rounds || !Array.isArray(o.notes) || !o.notes.length) return '';
+  const last = o.rounds + 1 >= cfg.caps.rounds_per_item;
+  return '\n\n# Review round ' + (o.rounds + 1) + ' of ' + cfg.caps.rounds_per_item + (last ? ', the last' : '') + '\n'
+    + 'The earlier round asked for these, and the builder has changed the code since:\n' + o.notes.map((n) => '- ' + n).join('\n') + '\n'
+    + 'Check each is fixed. Raise a new must-fix only for what would hurt a real person: a check the person set that is not met, '
+    + 'a security or privacy harm, lost or wrong data, money taken wrongly, or a crash. Anything else you notice now is a nit.'
+    + (last ? ' This is the last round: a must-fix here sets the whole thing aside and its work is built again from the start.' : '') + '\n';
+}
+
 function awaitReview(dir, item, o) {
   const left = o.review.expected.filter((a) => !o.review.got[a]);
   for (const a of left) bd.writeRole(dir, a, item);
@@ -1318,6 +1377,7 @@ function cmdBuild(argv) {
     if (sub === 'open') {
       const want = runWant(rest);
       const spec = sp.load(dir);
+      ensureLimits();
       if (spec.refused) {
         hint('dir', dir);
         say(dir, [bd.stopBefore(dir, 'refused').stop], lvl);
@@ -1521,7 +1581,9 @@ function cmdBuild(argv) {
     if (sub === 'verify') {
       if (overLimit(dir, cur, cfg, Object.keys(cur.open)[0])) return 1;
       if (guardTests(dir, cfg).length + guardChecks(dir, cfg).length) return 1;
-      return verifyNow(dir, cur, cfg, lvl) === 0 ? 0 : 1;
+      // The builder's own runs: its own browser test, and a failing one is not run a second time. A retry waits out
+      // every timeout again (about three minutes a run when a check fails); the commit gate runs all, with a retry.
+      return verifyNow(dir, cur, cfg, lvl, false, true) === 0 ? 0 : 1;
     }
     if (sub === 'commit') {
       const msg = opt(rest, '-m');
@@ -1668,7 +1730,7 @@ function cmdBuild(argv) {
         lead.push(['RISK', { tier: risk.tier, signals: risk.signals.join(',') }, item]);
         const lenses = bd.lensesFor(risk);
         if (!lenses.length) return gate(dir, cur, spec, item, lvl, lead);
-        fs.writeFileSync(bd.diffPath(dir, item), diff + heldTestText(dir, item, o) + mk.reviewSection(dir, item));
+        fs.writeFileSync(bd.diffPath(dir, item), diff + heldTestText(dir, item, o) + mk.reviewSection(dir, item) + roundText(o, cfg));
         for (const a of lenses) lead.push(['DISPATCH', { agent: a, model: dispModel(dir, a) }, item]);
         o.phase = 'review';
         o.review = { expected: lenses, got: {} };
@@ -1751,6 +1813,7 @@ function cmdBuild(argv) {
       bd.emit(dir, cur.run, [['RUN_END', { outcome: cur.stop ? 'stopped' : 'ok' }]]);
       land(dir, cur, 'Hatch: ledger');
       bd.flush(dir, cur.run);                                    // the push result of the last landing
+      learnLimits(dir, cur, lvl);
       const landed = bd.commitLedger(dir, 'Hatch: ledger') !== 'rejected';
       ml.clearActiveRun(dir);
       bd.clearPointer(dir, session || cur.session);
@@ -1770,6 +1833,17 @@ function cmdBuild(argv) {
     }
     throw e;
   }
+}
+
+/** Keep what this build took of the weekly limit, beside its work, so later builds and other projects can tell
+ *  any thing's share (lib/limits.js). Nothing is kept without readings; it never stops the close. */
+function learnLimits(dir, cur, lvl) {
+  try {
+    const c = new render.Ctx({ level: lvl, cohdit: sp.cohditDir(bd.homeDir(dir, cur)), spool: bd.spoolFile(dir) });
+    const rs = c.runs.get(cur.run) || [];
+    const u = c.usage(rs);
+    if (rs.length && u.usd) lim.learn(cur.run, rs[0].ts, ml.utcNow(), u.usd);
+  } catch (e) { /* the build closes without the measure */ }
 }
 
 // --- the try ------------------------------------------------------------------------------------
@@ -2831,6 +2905,7 @@ function dispatch(argv) {
     case 'remember': return cmdRemember(argv.slice(1));
     case 'models': return cmdModels(argv.slice(1));
     case 'allow': return cmdAllow();
+    case 'limits': return cmdLimits(argv.slice(1));
     default:
       process.stderr.write(USAGE);
       return 64;

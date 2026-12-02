@@ -16,6 +16,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const ml = require('./ledger');
 const tools = require('./tools');
+const lim = require('./limits');
 
 const NODE_MIN = 20;
 const ORDER = ['node', 'git', 'gh', 'gh_auth', 'vercel', 'vercel_auth', 'guard', 'hook_path', 'design'];
@@ -252,7 +253,67 @@ function ensureIdentity(run) {
   return true;
 }
 
-module.exports = { designInstalled, installDesign, DESIGN_PLUGIN,
+// --- the weekly-limit recorder ---------------------------------------------------------------------
+
+/** Claude Code's own settings, where the status line is set. A plugin cannot bring a status line of its own. */
+function claudeSettingsPath() { return path.join(homeDir(), '.claude', 'settings.json'); }
+function tapPath() { return path.join(lim.home(), 'statusline.js'); }
+function tapCommand() { return JSON.stringify(process.execPath) + ' ' + JSON.stringify(tapPath()); }
+
+/** Is the recorder in front of the status line, with the node it names still there? */
+function limitsInstalled() {
+  const s = ml.readJson(claudeSettingsPath(), null);
+  const cmd = s && s.statusLine && typeof s.statusLine.command === 'string' ? s.statusLine.command : '';
+  if (!cmd.includes(tapPath()) || !fs.existsSync(tapPath())) return false;
+  const node = /^"([^"]+)"/.exec(cmd);
+  return !node || fs.existsSync(node[1]);
+}
+
+function writeSettings(s) {
+  const f = claudeSettingsPath();
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const tmp = f + '.hatch-' + process.pid;
+  fs.writeFileSync(tmp, JSON.stringify(s, null, 2) + '\n');
+  fs.renameSync(tmp, f);
+}
+
+/** Put the recorder in front of the person's status line: their own still runs after it, unchanged, and draws what it
+ *  drew; with none, nothing is drawn, as before. Returns 'ok' (already there, refreshed), 'added', or 'unreadable'
+ *  (a settings file that is not JSON is never touched). */
+function installLimits() {
+  const f = claudeSettingsPath();
+  let s = {};
+  if (fs.existsSync(f)) {
+    s = ml.readJson(f, null);
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return 'unreadable';
+  }
+  fs.mkdirSync(lim.home(), { recursive: true });
+  const src = path.join(__dirname, '..', 'statusline.js');
+  const text = fs.readFileSync(src, 'utf8');
+  if (!fs.existsSync(tapPath()) || fs.readFileSync(tapPath(), 'utf8') !== text) fs.writeFileSync(tapPath(), text);
+  const cur = s.statusLine && typeof s.statusLine === 'object' ? s.statusLine : null;
+  const ours = !!cur && typeof cur.command === 'string' && cur.command.includes(tapPath());
+  if (ours) {
+    if (cur.command !== tapCommand()) { s.statusLine = Object.assign({}, cur, { command: tapCommand() }); writeSettings(s); }   // node moved
+    return 'ok';
+  }
+  fs.writeFileSync(path.join(lim.home(), 'wrap.json'), JSON.stringify({ statusLine: cur }, null, 2) + '\n');
+  s.statusLine = Object.assign({}, cur || {}, { type: 'command', command: tapCommand() });
+  writeSettings(s);
+  return 'added';
+}
+
+/** Take the recorder out: the person's own status line goes back as it was. Returns 'removed' or 'none'. */
+function removeLimits() {
+  const s = ml.readJson(claudeSettingsPath(), null);
+  if (!s || !s.statusLine || typeof s.statusLine.command !== 'string' || !s.statusLine.command.includes(tapPath())) return 'none';
+  const wrap = ml.readJson(path.join(lim.home(), 'wrap.json'), {});
+  if (wrap && wrap.statusLine) s.statusLine = wrap.statusLine; else delete s.statusLine;
+  writeSettings(s);
+  return 'removed';
+}
+
+module.exports = { designInstalled, installDesign, DESIGN_PLUGIN, claudeSettingsPath, tapPath, limitsInstalled, installLimits, removeLimits,
   ORDER, ADVISORY, VERCEL, NODE_MIN, GUARD_FILES, homeDir, cohditHome, guardDir, runner, realRun, fakeRun, major,
   nodeOnPath, gh, probe, who, teams, checks, next, ensureSettings, setLevel, installGuard, ensureIdentity, guardInstalled,
 };

@@ -178,6 +178,9 @@ test('the whole path: the test is written first, seen to fail, held from the mak
   assert.equal(B(h, dir, ['tested', 'ITEM-002', '--return', WRITTEN]).code, 0);
   put(dir, 'app/sound.txt', 'beep\n');
   fs.rmSync(path.join(dir, 'app', 'grid.txt'));
+  const own = B(h, dir, ['verify']);
+  assert.equal(own.code, 0, 'the builder\'s own runs check only this thing\'s browser test: ' + own.out);
+  assert.equal(records(dir).filter((r) => r.c === 'VERIFY').pop().f.e2e, 1, 'one test ran, not every one');
   const broke = B(h, dir, ['commit', '-m', 'Tap to hear']);
   assert.equal(broke.code, 1);
   assert.match(broke.out, /THING {5}ITEM-001 \(finished earlier: your change broke it\)/);
