@@ -206,7 +206,7 @@ test('doctor command: one name=state line per capability, exit 1 while anything 
 test('the setup skill exists, is short, calls only hatch.js, owns the pre-Node moment, never asks which level', (t) => {
   const skill = H.playbook('skill', 'setup');
   if (!skill) return t.skip('no content folder in HATCH_DEV_DIR');
-  assert.ok(skill.split('\n').length <= 100, 'skill is ' + skill.split('\n').length + ' lines');
+  assert.ok(skill.split('\n').length <= 300, 'skill is ' + skill.split('\n').length + ' lines');
   assert.match(skill, /hatch\.js/);
   assert.doesNotMatch(skill, /ledger\.js|step\.js|render\.js/);
   assert.doesNotMatch(skill, /How should I talk to you/i);

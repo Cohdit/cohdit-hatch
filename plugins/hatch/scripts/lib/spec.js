@@ -223,16 +223,18 @@ function applyDecisions(spec, v) {
   }
 }
 
-const CHANGE_KEYS = ['add', 'edit', 'decisions', 'out', 'open_questions', 'mock', 'look_from'];
+const CHANGE_KEYS = ['add', 'edit', 'remove', 'decisions', 'out', 'open_questions', 'mock', 'look_from'];
 // Where the look comes from, when the person already has one (an app this replaces, their brand, their other apps):
 // a folder, a link or a few words. The designer starts from it, so the first drawing is already theirs.
 const LOOK_FROM_MAX = 500;
 const CHANGE_LOCKED_DECISIONS = ['hosting', 'terms'];   // these also write config.json and the registry: only agree does that
 
-/** A small change to an agreed idea: new things added, queued things reworded, a decision, what is out.
+/** A small change to an agreed idea: new things added, queued things reworded or taken off, a decision, what is out.
  *  Anything that reshapes the whole idea (gates, shape, memory, people, a rewritten list) is refused with
  *  `reagree`: reopen the idea and agree again. `status` is the ledger's Map (lib/build.js itemStatus):
- *  only a thing still queued can be reworded. Returns { added[], edited[] }. Throws Invalid. */
+ *  only a thing still queued can be reworded. `remove` takes off a thing not built yet, even one a build started
+ *  and set aside, so it stops counting; never one being built now, one built, or one another thing waits on.
+ *  Its id is never given again (id_floor): its history stays in the ledger. Returns { added[], edited[], removed[] }. */
 function applyChange(spec, patch, interview, status = new Map()) {
   if (!spec.agreed) throw new Invalid('the idea is not agreed yet; keep going with idea set');
   if (spec.refused) throw new Invalid('refused: ' + spec.refused);
@@ -247,8 +249,25 @@ function applyChange(spec, patch, interview, status = new Map()) {
   const rb = (interview && interview.readback) || {};
   const maxCrit = rb.max_criteria_per_item || 3;   // no cap on how many things: the cap is the first interview's (applyPatch)
   const trial = JSON.parse(JSON.stringify(spec));
-  const res = { added: [], edited: [] };
+  const res = { added: [], edited: [], removed: [] };
   const deps = [];
+  if (patch.remove !== undefined) {
+    if (!Array.isArray(patch.remove) || !patch.remove.length) throw new Invalid('remove must be a list of ids');
+    patch.remove.forEach((id, i) => {
+      const it = typeof id === 'string' && trial.items.find((x) => x.id === id.trim());
+      if (!it) throw new Invalid('remove[' + i + '] names a thing that is not there');
+      const st = status.get(it.id) || 'queued';
+      if (st === 'building') throw new Invalid('remove[' + i + '] is being built right now; take it off once that build stops');
+      if (st === 'done' || st === 'tried') throw new Invalid('remove[' + i + '] is already built; it is in the app, so file a bug or add a change instead');
+      if (!res.removed.includes(it.id)) res.removed.push(it.id);
+    });
+    raiseIdFloor(trial, res.removed);
+    trial.items = trial.items.filter((x) => !res.removed.includes(x.id));
+    for (const it of trial.items) {
+      const waits = (it.depends || []).filter((d) => res.removed.includes(d));
+      if (waits.length) throw new Invalid('remove: "' + it.title + '" waits on ' + waits.join(', ') + '; edit what it waits on, or take it off too');
+    }
+  }
   if (patch.edit !== undefined) {
     if (!Array.isArray(patch.edit)) throw new Invalid('edit must be a list');
     patch.edit.forEach((e, i) => {

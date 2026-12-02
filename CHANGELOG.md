@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.49 — take a thing off the list (2026-12-02)
+
+- Say you no longer want a thing, or that a new one replaces it, and it comes off the list and out of the "still to
+  build" count, even if a build already started it and set it aside. A thing being built right now, one already built,
+  or one another thing waits on stays, and you are told why.
+
 ## 0.0.48 — more things built at once on a computer with more memory (2026-11-30)
 
 - How many things a build makes at once now follows your computer's memory: one per 4 GB, up to 8. A 16 GB computer

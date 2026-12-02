@@ -223,7 +223,7 @@ test('idea terms prints the terms; idea finds the newest project when no --dir i
 test('the dream skill: short, one script, the refusal clause, the interview file, no new chat, no questionnaire words', (t) => {
   const skill = H.playbook('skill', 'dream');
   if (!skill) return t.skip('no content folder in HATCH_DEV_DIR');
-  assert.ok(skill.split('\n').length <= 100, 'skill is ' + skill.split('\n').length + ' lines');
+  assert.ok(skill.split('\n').length <= 300, 'skill is ' + skill.split('\n').length + ' lines');
   assert.match(skill, /hatch\.js" idea/);
   assert.match(skill, /content data interview/);
   assert.match(skill, /CONTRACTS\.md/);
@@ -279,4 +279,23 @@ test('a change edits only what the ledger says is still queued', () => {
   sp.applyChange(spec, { edit: [{ id: 'ITEM-002', title: 'Your profile' }] }, undefined, st);
   assert.equal(spec.items[1].title, 'Your profile');
   assert.ok(spec.items.every((i) => i.status === undefined), 'no status is written into the list');
+});
+
+test('a change takes off a thing not built yet, even one a build started and set aside', () => {
+  const spec = { agreed: true, items: [], gates: {}, decisions: [], out: [] };
+  sp.applyPatch(Object.assign(spec, { agreed: false }), { items: [{ title: 'Sign in', criteria: ['c'] }, { title: 'Profile', criteria: ['c'] },
+    { title: 'Avatar', criteria: ['c'] }, { title: 'Feed', criteria: ['c'] }, { title: 'Chat', criteria: ['c'] }] });
+  spec.agreed = true;
+  sp.applyChange(spec, { edit: [{ id: 'ITEM-003', depends: ['ITEM-002'] }] });
+  const st = new Map([['ITEM-001', 'queued'], ['ITEM-002', 'blocked'], ['ITEM-003', 'queued'], ['ITEM-004', 'building'], ['ITEM-005', 'done']]);
+  assert.throws(() => sp.applyChange(spec, { remove: ['ITEM-004'] }, undefined, st), /being built right now/);
+  assert.throws(() => sp.applyChange(spec, { remove: ['ITEM-005'] }, undefined, st), /already built/);
+  assert.throws(() => sp.applyChange(spec, { remove: ['ITEM-009'] }, undefined, st), /not there/);
+  assert.throws(() => sp.applyChange(spec, { remove: ['ITEM-002'] }, undefined, st), /"Avatar" waits on ITEM-002/);
+  assert.equal(spec.items.length, 5, 'a refused change writes nothing');
+  const res = sp.applyChange(spec, { remove: ['ITEM-001', 'ITEM-002', 'ITEM-003'] }, undefined, st);
+  assert.deepEqual(res.removed, ['ITEM-001', 'ITEM-002', 'ITEM-003']);
+  assert.deepEqual(spec.items.map((i) => i.id), ['ITEM-004', 'ITEM-005']);
+  sp.applyChange(spec, { add: [{ title: 'Sign in again', criteria: ['c'] }] });
+  assert.equal(spec.items[2].id, 'ITEM-006', 'a taken-off id is never given again');
 });

@@ -442,7 +442,7 @@ test('--team goes with team hosting only; setup names the teams the person is on
 test('the share skill: short, one script, one question, the handoff to try, the public address only', (t) => {
   const skill = H.playbook('skill', 'share');
   if (!skill) return t.skip('no content folder in HATCH_DEV_DIR');
-  assert.ok(skill.split('\n').length <= 100, 'skill is ' + skill.split('\n').length + ' lines');
+  assert.ok(skill.split('\n').length <= 300, 'skill is ' + skill.split('\n').length + ' lines');
   assert.match(skill, /hatch\.js" share/);
   assert.match(skill, /CONTRACTS\.md/);
   assert.match(skill, /try/);

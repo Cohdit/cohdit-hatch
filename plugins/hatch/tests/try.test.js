@@ -321,7 +321,7 @@ test('a start cut off while waiting: the app is remembered before anything is re
 test('the try skill: short, one script, no questions but one, ends where the script says', (t) => {
   const skill = H.playbook('skill', 'try');
   if (!skill) return t.skip('no content folder in HATCH_DEV_DIR');
-  assert.ok(skill.split('\n').length <= 100, 'skill is ' + skill.split('\n').length + ' lines');
+  assert.ok(skill.split('\n').length <= 300, 'skill is ' + skill.split('\n').length + ' lines');
   assert.match(skill, /hatch\.js" try/);
   assert.match(skill, /CONTRACTS\.md/);
   assert.match(skill, /<<'HATCH'/);

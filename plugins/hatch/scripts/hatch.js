@@ -390,6 +390,7 @@ function cmdIdea(argv) {
         events.push(['SPEC', { items: spec.items.length, gates_yes: (spec.rails || []).length, held: spec.open_questions.length }]);
         for (const id of res.added) hint('added', id);
         for (const id of res.edited) hint('edited', id);
+        for (const id of res.removed) hint('removed', id);
         hint('next', spec.items.some((i) => i.mock === 'needed') ? 'mock' : 'build');
       } else {
         if (!spec.agreed) throw new sp.Invalid('the idea is not agreed yet; keep going with idea set');

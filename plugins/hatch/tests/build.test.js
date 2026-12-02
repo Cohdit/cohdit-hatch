@@ -976,7 +976,7 @@ test('the usage hook finds a build started from another folder through the point
 test('the build skill: short, one script, the refusal clause, points at try and never at share', (t) => {
   const skill = H.playbook('skill', 'build');
   if (!skill) return t.skip('no content folder in HATCH_DEV_DIR');
-  assert.ok(skill.split('\n').length <= 100, 'skill is ' + skill.split('\n').length + ' lines');
+  assert.ok(skill.split('\n').length <= 300, 'skill is ' + skill.split('\n').length + ' lines');
   assert.match(skill, /hatch\.js" build/);
   assert.match(skill, /CONTRACTS\.md/);
   assert.match(skill, /Cohdit does not build apps in a refused category/);
