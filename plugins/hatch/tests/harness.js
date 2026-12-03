@@ -19,6 +19,9 @@ const P = path.dirname(T);                 // plugin root
 const S = path.join(P, 'scripts');         // scripts/
 const NOW = '2026-11-01T10:00:00Z';
 
+// Every test reads memory as fine unless it says otherwise: the computer running the tests may be short of it.
+if (!process.env.COHDIT_MEM) process.env.COHDIT_MEM = JSON.stringify({ level: 'ok' });
+
 const ENV = Object.assign({}, process.env, {
   COHDIT_MEM_GB: '16',                                     // a 16 GB computer: four lanes at most, on any machine
   COHDIT_HOST: 'testhost', COHDIT_NOW: NOW, COHDIT_PLUGIN_VERSION: '0.0.1', LC_ALL: 'C',

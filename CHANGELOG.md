@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.55 — Hatch watches this computer's memory (2026-12-03)
+
+- Your status line now warns you, in a few words, when the computer is running short of memory ("Memory tight:
+  Hatch builds one at a time", or "⚠ Memory nearly full: close windows you are not using"), and says nothing while
+  it is fine. Your own status line stays as it was.
+- The measure is macOS's own: how much pressure memory is under and how full the overflow space on disk is, not
+  only how much is free. A computer showing 41% free was minutes from "out of application memory".
+- Builds throttle themselves: with memory short, a build makes one thing at a time from the start, and one that is
+  already making several drops to one when memory tightens, and says so.
+- Ask "how's my memory?" for where it stands, what is using it (Claude windows, app servers, your browser) and the
+  quickest thing to close.
+
 ## 0.0.54 — Hatch cleans up after itself and keeps memory in check (2026-12-03)
 
 - A try app nobody is using (open more than a day, or whose project is gone) is stopped when a try or a build

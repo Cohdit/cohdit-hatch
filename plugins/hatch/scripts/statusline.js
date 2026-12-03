@@ -60,14 +60,56 @@ function merge(last, r) {
   return m;
 }
 
+/** A few words when this computer is running short of memory, '' when it is fine (the same rule as the plugin's
+ *  lib/memory.js, kept here because this file stands alone). Measured at most every 30 seconds; a status line
+ *  redraws often and the measure costs a few milliseconds. */
+const MEMORY_EVERY_MS = 30000;
+function memoryNote() {
+  if (process.env.COHDIT_MEM) {                                  // tests: a reading stands in for the computer's
+    const lv = (JSON.parse(process.env.COHDIT_MEM) || {}).level;
+    return lv === 'low' ? '⚠ Memory nearly full: close windows you are not using' : lv === 'tight' ? 'Memory tight: Hatch builds one at a time' : '';
+  }
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return '';
+  const cache = path.join(HERE, 'memory.json');
+  try { const c = JSON.parse(fs.readFileSync(cache, 'utf8')); if (Date.now() - c.at < MEMORY_EVERY_MS) return c.note; } catch (e) { /* measure */ }
+  const sh = (cmd, args) => { try { return spawnSync(cmd, args, { encoding: 'utf8', timeout: 3000 }).stdout || ''; } catch (e) { return ''; } };
+  let free = 100, swap = 0, pressure = 1;
+  if (process.platform === 'darwin') {
+    free = Number((/free percentage:\s*(\d+)%/.exec(sh('memory_pressure', [])) || [])[1]) || 100;
+    const sw = /total = ([\d.]+)M\s+used = ([\d.]+)M/.exec(sh('sysctl', ['vm.swapusage']));
+    if (sw && Number(sw[1]) > 0) swap = Number(sw[2]) / Number(sw[1]) * 100;
+    pressure = Number(sh('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level']).trim()) || 1;
+  } else {
+    try {
+      const mi = fs.readFileSync('/proc/meminfo', 'utf8');
+      const kb = (k) => Number((new RegExp(k + ':\\s+(\\d+)').exec(mi) || [])[1]) || 0;
+      if (kb('MemTotal')) free = kb('MemAvailable') / kb('MemTotal') * 100;
+      if (kb('SwapTotal')) swap = (kb('SwapTotal') - kb('SwapFree')) / kb('SwapTotal') * 100;
+    } catch (e) { /* fine */ }
+  }
+  const low = pressure >= 4 || (swap >= 90 && pressure > 1) || free < 10;
+  const tight = !low && (pressure === 2 || swap >= 90 || free < 20);
+  const note = low ? '⚠ Memory nearly full: close windows you are not using' : tight ? 'Memory tight: Hatch builds one at a time' : '';
+  try { fs.writeFileSync(cache, JSON.stringify({ at: Date.now(), note })); } catch (e) { /* next time */ }
+  return note;
+}
+
 function main() {
   const input = readStdin();
   try { note(input); } catch (e) { /* recording never stops the status line */ }
+  let warn = '';
+  try { warn = memoryNote(); } catch (e) { /* a warning never stops the status line */ }
   let wrap = null;
   try { wrap = JSON.parse(fs.readFileSync(path.join(HERE, 'wrap.json'), 'utf8')).statusLine; } catch (e) { /* none */ }
-  if (!wrap || wrap.type !== 'command' || typeof wrap.command !== 'string' || !wrap.command.trim()) return 0;
+  if (!wrap || wrap.type !== 'command' || typeof wrap.command !== 'string' || !wrap.command.trim()) {
+    if (warn) process.stdout.write(warn);
+    return 0;
+  }
   const r = spawnSync(wrap.command, { input, shell: true, encoding: 'utf8', timeout: WRAPPED_MS, env: process.env, maxBuffer: 1024 * 1024 });
-  if (r.stdout) process.stdout.write(r.stdout);
+  const theirs = String(r.stdout || '');
+  // Their line as it was, with the warning after it only while memory is short.
+  if (warn) process.stdout.write(theirs ? theirs.replace(/\s*$/, '') + '  ·  ' + warn + (theirs.endsWith('\n') ? '\n' : '') : warn);
+  else if (theirs) process.stdout.write(theirs);
   return r.status === null ? 0 : r.status;
 }
 

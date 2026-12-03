@@ -66,29 +66,10 @@ function lanesMax() {
   const gb = Number(process.env.COHDIT_MEM_GB) || os.totalmem() / 2 ** 30;
   return Math.max(1, Math.min(LANES_CEILING, Math.floor(gb / GB_PER_LANE)));
 }
-/** The memory free for a build right now, in GB: what the system could hand out without swapping (free, and pages it
- *  can drop). Other windows, sessions and apps hold the rest, so lanes are sized on this, never on the total: a
- *  computer with other Claude sessions and app servers open nearly ran out with four lanes. COHDIT_MEM_GB pins it. */
+/** The memory free for a build right now, in GB (lib/memory.js). COHDIT_MEM_GB pins it for tests. */
 function availableGb() {
   if (process.env.COHDIT_MEM_GB) return Number(process.env.COHDIT_MEM_GB);
-  try {
-    if (process.platform === 'darwin') {
-      // The system's own measure, which counts memory it can compress; free pages alone undercount a working Mac.
-      const mp = spawnSync('memory_pressure', [], { encoding: 'utf8', timeout: 5000 }).stdout || '';
-      const pct = Number((/free percentage:\s*(\d+)%/.exec(mp) || [])[1]);
-      if (pct) return os.totalmem() * pct / 100 / 2 ** 30;
-      const v = spawnSync('vm_stat', [], { encoding: 'utf8', timeout: 3000 }).stdout || '';
-      const size = Number((/page size of (\d+) bytes/.exec(v) || [])[1]) || 4096;
-      const pages = (k) => Number((new RegExp('Pages ' + k + ':\\s+(\\d+)').exec(v) || [])[1]) || 0;
-      const n = pages('free') + pages('inactive') + pages('speculative') + pages('purgeable');
-      if (n) return n * size / 2 ** 30;
-    }
-    if (process.platform === 'linux') {
-      const kb = Number((/MemAvailable:\s+(\d+)/.exec(fs.readFileSync('/proc/meminfo', 'utf8')) || [])[1]);
-      if (kb) return kb / 2 ** 20;
-    }
-  } catch (e) { /* fall through */ }
-  return os.freemem() / 2 ** 30;
+  return require('./memory').reading().availGb;
 }
 
 /** This computer's memory in whole GB, for the person to read. */
@@ -849,7 +830,9 @@ function removeSideCopy(dir) {
 
 /** How many lanes this run may use: the cap, at most what this computer carries, and never more than there is to build. */
 function laneCount(cfg, spec, status, want) {
-  const fits = Math.floor(availableGb() / GB_PER_LANE);              // what is free now, not what the computer has
+  // What is free now, not what the computer has; and one at a time whenever memory is not comfortable (lib/memory.js).
+  const mem = process.env.COHDIT_MEM_GB ? { level: 'ok' } : require('./memory').reading();
+  const fits = mem.level === 'ok' ? Math.floor(availableGb() / GB_PER_LANE) : 1;
   const cap = Math.max(1, Math.min(lanesMax(), fits, Number((cfg.caps || {}).lanes) || 1));
   const left = spec.items.filter((i) => !i.device && status.get(i.id) === 'queued' && wanted(want, i)).length;
   const asked = want && want.items ? want.items : Infinity;

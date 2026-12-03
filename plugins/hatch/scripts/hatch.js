@@ -15,6 +15,7 @@
  *   hatch.js idea new <name> [--dir d]  start an idea: folder, draft, registry; begins the dream run
  *   hatch.js idea set [--dir d] --json <patch|->
  *   hatch.js limits [on|off]             how much of the weekly Claude limit the builds take; on/off puts the recorder in
+ *   hatch.js memory                     how close this computer is to running out of memory, what uses it, what to close
  *                                       front of the status line, or takes it out (setup puts it there)
  *   hatch.js idea change [--dir d] --json <patch|->   (agreed idea: add, edit, remove, decisions, out, open_questions, look_from)
  *   hatch.js idea reopen [--dir d]                    (agreed idea: back to the interview, agree again)
@@ -128,6 +129,7 @@ const ld = require('./lib/leader');
 const api = require('./lib/api');
 const e2 = require('./lib/e2e');
 const ra = require('./lib/realapp');
+const mem = require('./lib/memory');
 const mt = require('./lib/metrics');
 const render = require('./render');
 
@@ -1588,6 +1590,16 @@ function cmdBuild(argv) {
       const group = bd.laneGroup(dir, cur), lead = group[0];
       const home = bd.homeDir(dir, cur);
       if (cur.stop || (cur.lead && lead.cur.stop === 'refused')) { hint('next', 'close'); return 0; }
+      // Memory running short while lanes build: the others finish what they hold and take nothing new, before the system
+      // has to ask the person to quit apps. Said once, in one plain line.
+      if (group.length > 1 && !lead.cur.narrow && !process.env.COHDIT_MEM_GB) {
+        const m = mem.reading();
+        if (m.level !== 'ok') {
+          narrow(dir, cur);
+          process.stdout.write((m.level === 'low' ? 'Your computer is nearly out of memory' : 'Memory is getting tight') + ', so I am building one thing at a time from here. ' + (m.level === 'low' ? mem.report(m, mem.users()).split('\n').pop() : '') + '\n');
+          hint('memory', m.level);
+        }
+      }
       const open = Object.keys(cur.open);
       if (open.length) {                                         // resuming: the same item, where it was
         const item = open[0], o = cur.open[item];
@@ -2995,7 +3007,7 @@ function cmdKey(args) {
 }
 
 /** Commands that need no Hatch data; every other one loads it first. */
-const NO_DATA = new Set(['content', 'key', 'allow', 'experts', undefined]);
+const NO_DATA = new Set(['content', 'key', 'allow', 'experts', 'memory', undefined]);
 
 /** The other agents an idea uses, fetched before a build's synchronous loaders. One that fails is left out. */
 function preloadAgents(argv) {
@@ -3038,6 +3050,7 @@ function dispatch(argv) {
     case 'remember': return cmdRemember(argv.slice(1));
     case 'models': return cmdModels(argv.slice(1));
     case 'allow': return cmdAllow();
+    case 'memory': process.stdout.write(mem.report(mem.reading(), mem.users()) + '\n'); return 0;
     case 'limits': return cmdLimits(argv.slice(1));
     default:
       process.stderr.write(USAGE);

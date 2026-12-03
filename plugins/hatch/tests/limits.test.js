@@ -157,3 +157,22 @@ test('a range whose ends round the same is said as one number', () => {
   const lim = fresh('../scripts/lib/limits');
   assert.equal(lim.share({ mid: 0.1, lo: 0.08, hi: 0.12, n: 1 }, 2), 'about 0.2%');
 });
+
+test('memory: the level from the system\'s pressure and a full overflow, in plain words, and the status line warns only when short', () => {
+  const memory = fresh('../scripts/lib/memory');
+  const at = (r) => { process.env.COHDIT_MEM = JSON.stringify(r); try { return memory.reading(); } finally { process.env.COHDIT_MEM = JSON.stringify({ level: 'ok' }); } };
+  assert.equal(at({ level: 'ok' }).level, 'ok');
+  const us = [{ what: 'Claude windows', n: 5, gb: 2.1 }, { what: 'app servers and builds', n: 2, gb: 0.9 }];
+  const low = memory.report({ totalGb: 16, freePct: 35, swapPct: 93, pressure: 'warning', level: 'low' }, us);
+  assert.match(low, /^This computer is nearly out of memory \(its overflow space on disk is 93% full; the system says memory is under some pressure\)/);
+  assert.match(low, /close the Claude windows you are not using \(5 open, 2\.1 GB\)/);
+  assert.match(memory.report({ totalGb: 16, freePct: 45, swapPct: 10, pressure: 'normal', level: 'ok' }, us), /^Memory is fine: about 45% of 16 GB free\.\nUsing the most: Claude windows \(5\) 2\.1 GB/);
+  assert.equal(memory.statusNote({ level: 'ok' }), '');
+  const dir = H.tmpdir();
+  fs.copyFileSync(path.join(H.S, 'statusline.js'), path.join(dir, 'statusline.js'));
+  fs.writeFileSync(path.join(dir, 'wrap.json'), JSON.stringify({ statusLine: { type: 'command', command: 'node -e "process.stdout.write(\'mine\')"' } }));
+  const tap = (level) => spawnSync(process.execPath, [path.join(dir, 'statusline.js')], { input: '{}', encoding: 'utf8', env: Object.assign({}, process.env, { COHDIT_MEM: JSON.stringify({ level }) }) }).stdout;
+  assert.equal(tap('ok'), 'mine', 'their line as it was while memory is fine');
+  assert.equal(tap('tight'), 'mine  ·  Memory tight: Hatch builds one at a time');
+  assert.equal(tap('low'), 'mine  ·  ⚠ Memory nearly full: close windows you are not using');
+});
