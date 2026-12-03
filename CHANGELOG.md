@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.0.52 — checks you can trust: the app as you meet it (2026-12-03)
+
+- Before every commit, Hatch now opens the app the way you try it (the development server) on a computer and a
+  phone. It checks that the page answers, its scripts start, the page's own security setting blocks none of them, and
+  nothing in the top bar sits on top of something else. Until now the checks only ran the built app on a computer:
+  three built apps passed every test while their buttons did nothing or the page was blank where the person tried
+  them. If your own try is open, the check uses it instead of starting a second server.
+- A test written again after the builder started must fail on the code from before the thing. A test that passes
+  there proves nothing and is not taken. A second test that passes before anything is built is not taken either:
+  the thing is built without one and says so.
+- When a reviewer says a browser test may pass without the thing working, the tester rewrites it (once) before the
+  thing lands. Before, it only reached you as a warning.
+- The reviewer now sees pictures: the thing as built, on a computer and a phone, beside the mock-up you signed off.
+  A clear difference in look, a missing logo or a squeezed phone screen goes back to the builder.
+- When a newer check changes what you want (press and hold where you used to tap), the tester may bring the
+  finished thing's test up to date, instead of the two stopping and waiting on you.
+- The try list says when a check used a stand-in (an email, an AI) so you try that part for real, and it reminds you
+  what you said last time when a thing was built again after a failed try. Status marks those things too.
+- The builders' rules now say: a fallback for a missing service says so on the screen, sample data is marked as
+  sample and never spends money or decides for you, and your examples are never treated as the app's data.
+
 ## 0.0.51 — honest weekly figures; fewer wasted tries; more lanes (2026-12-03)
 
 - The weekly-limit figures were far too high (thousands of percent). Every open Claude window draws its own status

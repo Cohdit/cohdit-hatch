@@ -85,8 +85,12 @@ function place(dir, item) {
   return placed;
 }
 
+/** Take the placed files out again: a new test goes; a finished one brought up to date goes back to what git holds. */
 function clear(dir, placed) {
-  for (const f of placed || []) fs.rmSync(path.join(dir, f), { force: true });
+  for (const f of placed || []) {
+    if (ml.git(['ls-files', '--error-unmatch', '--', f], dir, false) !== null) ml.git(['checkout', '-q', 'HEAD', '--', f], dir, false);
+    else fs.rmSync(path.join(dir, f), { force: true });
+  }
 }
 
 /** Does the project have any browser test to run right now? */
@@ -287,7 +291,8 @@ function testerReturn(text) {
     return { verdict: 'none', reason: r.reason.trim().slice(0, REASON_MAX) };
   }
   const stand = (Array.isArray(r.stand_ins) ? r.stand_ins : []).filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim().slice(0, 80)).slice(0, 6);
-  return { verdict: 'written', stand_ins: stand };
+  const also = (Array.isArray(r.also) ? r.also : []).filter((s) => typeof s === 'string' && itemOf(s)).map((s) => s.trim()).slice(0, 6);
+  return { verdict: 'written', stand_ins: stand, also };
 }
 
 module.exports = { titles, uncovered,

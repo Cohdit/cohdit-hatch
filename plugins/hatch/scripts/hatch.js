@@ -127,6 +127,7 @@ const ls = require('./lib/lessons');
 const ld = require('./lib/leader');
 const api = require('./lib/api');
 const e2 = require('./lib/e2e');
+const ra = require('./lib/realapp');
 const mt = require('./lib/metrics');
 const render = require('./render');
 
@@ -1007,7 +1008,7 @@ function blocked(dir, cur, item, lvl, reason, text, lead) {
 
 /** The checks, then the coverage the test run wrote against the project's floor: under it, the checks
  *  failed, and the maker is told which test to add. */
-function verifyNow(dir, cur, cfg, lvl, quiet, once) {
+function verifyNow(dir, cur, cfg, lvl, quiet, once, real) {
   const item = Object.keys(cur.open)[0] || null;
   const t0 = Date.now();
   const env = Object.assign({}, process.env, { PATH: tools.pathWithExtras(), CI: '1' });
@@ -1032,6 +1033,15 @@ function verifyNow(dir, cur, cfg, lvl, quiet, once) {
     if (res) {
       if (!res.error) { f.e2e = res.passed; f.e2e_fail = res.tests - res.passed; }
       if (!e2.green(res)) { rc = 1; f.rc = 1; tail = e2.record(res, item); }
+      f.dur_s = Math.max(0, Math.round((Date.now() - t0) / 1000));
+    }
+    // Before a commit: the app the person tries (the development server, on a computer and a phone) works too. The
+    // tests run the built app on a computer; a script policy that blocked every script on the development server
+    // left three built apps with dead buttons and a blank page while every test passed.
+    if (rc === 0 && real && !process.env.COHDIT_FAKE_E2E) {
+      const d = ra.devCheck(dir, cfg);
+      if (d.skipped) process.stderr.write('hatch: the development server was not checked: ' + d.skipped + '\n');
+      else if (!d.ok) { rc = 1; f.rc = 1; tail = d.text; }
       f.dur_s = Math.max(0, Math.round((Date.now() - t0) / 1000));
     }
   }
@@ -1093,6 +1103,9 @@ function gate(dir, cur, spec, item, lvl, lead) {
     done.rev = o.cases.reviewed ? 1 : 0;
   }
   if (o.e2e) { done.e2e = o.e2e.tests || 0; done.red = o.e2e.red ? 1 : 0; if (o.e2e.weak) done.weak = o.e2e.weak; }   // its browser tests, and whether they were seen to fail first
+  // What the browser test stood in for (an email, an AI, another company's page): the try list tells the person to try that part for real.
+  const stood = path.join(bd.notesDir(bd.homeDir(dir, cur)), item + '.standins');
+  if (o.e2e && o.e2e.stand_ins && o.e2e.stand_ins.length) { fs.mkdirSync(path.dirname(stood), { recursive: true }); fs.writeFileSync(stood, o.e2e.stand_ins.join('\n') + '\n'); } else fs.rmSync(stood, { force: true });
   const recs = (lead || []).concat([['GATE', { result: 'pass' }, item], ['DONE', done, item]]);
   const written = bd.emit(dir, cur.run, recs);
   bd.releaseClaim(dir, o.branch);
@@ -1200,13 +1213,22 @@ function questionTest(dir, cur, spec, item, lvl, text, lead) {
     return blocked(dir, cur, item, lvl, 'ambiguous', 'The builder and the tester disagree about the browser test, so this needs you to decide what the check means.\nThe builder: '
       + text.replace(/^\s*test:\s*/i, '') + '\n' + tester, lead);
   }
-  o.retest = { objection: text.replace(/^\s*test:\s*/i, '').trim().slice(0, 1500), kept: null };
+  o.retest = { objection: text.replace(/^\s*test:\s*/i, '').trim().slice(0, 1500), kept: null, also: contradicted(dir, spec, item, text) };
   o.tcontract = 0;
   bd.resetTree(dir);                                             // the maker's half work stays committed; nothing loose reaches the tester
   const written = bd.emit(dir, cur.run, lead.concat([['ROUND', { cause: 'test' }, item], ['DISPATCH', { agent: 'tester', model: dispModel(dir, 'tester') }, item]]));
   say(dir, written.filter((x) => x.c === 'ROUND'), lvl);
   dispatchTester(dir, cur, spec, item);
   return 0;
+}
+
+/** The finished things' browser tests the builder names as contradicting this thing (by file or by number): the tester
+ *  may bring those up to date. A newer wish in the person's own checks wins; nobody else may change a finished test. */
+function contradicted(dir, spec, item, text) {
+  const st = bd.itemStatus(dir, spec);
+  const named = new Set([...String(text).matchAll(/\bitem[-_ ]?(\d{3})\b/gi)].map((m) => 'ITEM-' + m[1]));
+  named.delete(item);
+  return [...named].filter((i) => ['done', 'tried'].includes(st.get(i))).map((i) => e2.specName(i)).filter((f) => fs.existsSync(path.join(dir, f))).slice(0, 4);
 }
 
 /** The tester read the objection and kept its test: back to the maker, told why. */
@@ -1269,6 +1291,20 @@ function heldTestText(dir, item, o) {
   const f = path.join(e2.holdDir(dir, item), o.e2e.spec);
   if (!fs.existsSync(f)) return '';
   return '\n\n# The browser test this thing had to pass: ' + o.e2e.spec + '\n# The builder never saw it and cannot change it. It is not part of the change above.\n\n' + fs.readFileSync(f, 'utf8');
+}
+
+/** Pictures for the reviewer: the thing as built on a computer and a phone, beside its signed-off mock-up. The browser
+ *  tests check words, never the look; a landing page far from its mock-up and a squeezed phone screen passed them. */
+function lookText(dir, cfg, item, o, lenses) {
+  if (!lenses.includes('checker') || !o.e2e || !o.e2e.spec || !mk.exists(dir) || process.env.COHDIT_FAKE_E2E) return '';
+  const mocks = mk.screensFor(dir, item);
+  if (!mocks.length) return '';
+  const placed = e2.place(dir, item);
+  try {
+    return ra.lookSection(ra.shots(dir, cfg, item, [o.e2e.spec], mocks, path.join(ml.spoolDir(dir), 'look-' + item)));
+  } finally {
+    e2.clear(dir, placed);
+  }
 }
 
 /** A second or later review: what the earlier round asked for, so the review settles instead of finding new things each
@@ -1624,7 +1660,7 @@ function cmdBuild(argv) {
       if (!item) return fail('nothing is being built; there is no branch to commit on');
       if (cur.open[item].phase === 'tester') return fail('the test for ' + item + ' is still being written; nothing to commit yet');
       if (guardTests(dir, cfg).length + guardChecks(dir, cfg).length) return 1;   // over the cost limit still commits: work that passes is kept
-      if (verifyNow(dir, cur, cfg, lvl) !== 0) { hint('hint', 'checks_failed'); return 1; }
+      if (verifyNow(dir, cur, cfg, lvl, false, false, true) !== 0) { hint('hint', 'checks_failed'); return 1; }
       bd.git(['add', '-A', '--', '.', ':(exclude).cohdit'], dir);
       const staged = (bd.git(['diff', '--cached', '--name-only'], dir, false) || '').split('\n').filter((f) => f && !f.startsWith('.cohdit/'));
       if (!staged.length) { hint('hint', 'nothing_to_commit'); return 1; }
@@ -1669,6 +1705,10 @@ function cmdBuild(argv) {
       const lead = [['RETURN', { agent: 'tester', verdict: r.verdict }, item]];
       if (r.verdict === 'stands') {
         if (!o.retest) return badTest(dir, cur, spec, cfg, item, lvl, 'stands is only for a test the builder questioned; write the test', []);
+        if (o.retest.review) {                                   // the tester answered a reviewer: the thing is built, so on to the gate
+          o.e2e.weak = (o.e2e.weak || 0) + 1;
+          return gate(dir, cur, spec, item, lvl, lead.concat([['FINDING', { scope: 'in', sev: 'medium', blob: bd.blob(dir, 'A reviewer said the browser test may prove less than the check; the tester kept it: ' + r.reason) }, item]]));
+        }
         return testStands(dir, cur, spec, cfg, item, lvl, r.reason, lead);
       }
       if (r.verdict === 'none') {
@@ -1678,9 +1718,11 @@ function cmdBuild(argv) {
       const want = e2.specName(item);
       const changed = bd.dirtyPaths(dir);
       if (!changed.includes(want)) return badTest(dir, cur, spec, cfg, item, lvl, 'no test was written at ' + want, lead);
-      const stray = changed.filter((f) => f !== want);
+      const also = (o.retest && o.retest.also) || [];
+      const updated = r.also.filter((f) => also.includes(f) && changed.includes(f));
+      const stray = changed.filter((f) => f !== want && !updated.includes(f));
       if (stray.length) return badTest(dir, cur, spec, cfg, item, lvl, 'write only ' + want + '; these were changed as well and are thrown away: ' + stray.slice(0, 8).join(', '), lead);
-      const problems = e2.lint(fs.readFileSync(path.join(dir, want), 'utf8'));
+      const problems = [want].concat(updated).flatMap((f) => e2.lint(fs.readFileSync(path.join(dir, f), 'utf8')).map((p) => (f === want ? '' : f + ': ') + p));
       if (problems.length) return badTest(dir, cur, spec, cfg, item, lvl, 'the test breaks these rules: ' + problems.join('; '), lead);
       const it = spec.items.find((i) => i.id === item);
       const missing = e2.uncovered(fs.readFileSync(path.join(dir, want), 'utf8'), it.criteria);
@@ -1691,13 +1733,23 @@ function cmdBuild(argv) {
       const res = e2.run(dir, cfg, { files: [want], once: true });
       if (res.error) return badTest(dir, cur, spec, cfg, item, lvl, 'the test could not run: ' + res.error.split('\n').slice(-8).join(' | '), lead);
       if (res.skipped || !res.tests) return badTest(dir, cur, spec, cfg, item, lvl, 'the file has ' + (res.tests ? 'a skipped test' : 'no test that ran'), lead);
-      const red = res.failed > 0;
-      if (!red && !o.tcontract && !o.retest) return badTest(dir, cur, spec, cfg, item, lvl, 'every test passes before the thing is built, so it tests nothing new. Test what this thing adds', lead);
-      e2.hold(dir, item, [want]);
+      let red = res.failed > 0;
+      if (!red && !o.retest) return badTest(dir, cur, spec, cfg, item, lvl, 'every test passes before the thing is built, so it tests nothing new. Test what this thing adds', lead);
+      // A rewrite after the builder started meets part of the thing already built, so it is run on the code from before
+      // the thing instead: one that passes there too proves nothing. Fixes whose tests never failed reached people broken.
+      if (!red && !process.env.COHDIT_FAKE_E2E) {
+        const before = ra.redAt(dir, cfg, o.base, [want]);
+        if (before === false) return badTest(dir, cur, spec, cfg, item, lvl, 'your test passes on the code from before this ' + (it.kind === 'bug' ? 'bug was fixed' : 'thing was started') + ' as well, so it proves nothing about it. Test what changes for the person', lead);
+        if (before) red = true;
+      }
+      e2.hold(dir, item, [want].concat(updated));                   // a finished test brought up to date lands with this thing
+      if (updated.length) lead.push(['FINDING', { scope: 'in', sev: 'low', blob: bd.blob(dir, 'Brought finished browser tests up to date with this thing\'s newer checks: ' + updated.join(', ')) }, item]);
       // A rewrite after the builder started need not fail first, and is not said to have: red is what was seen.
       o.e2e = { spec: want, tests: res.tests, red: red ? 1 : 0, checks: (it.criteria || []).length };
       if (r.stand_ins.length) o.e2e.stand_ins = r.stand_ins;
-      return toMaker(dir, cur, spec, cfg, item, lvl, lead, o.retest ? ['You questioned the browser test and the tester rewrote it. Build to the new test: verify shows what it looks for.'] : undefined);
+      return toMaker(dir, cur, spec, cfg, item, lvl, lead, o.retest ? [o.retest.review
+        ? 'A reviewer found that the browser test might pass without the thing working, and the tester rewrote it. Build to the new test: verify shows what it looks for.'
+        : 'You questioned the browser test and the tester rewrote it. Build to the new test: verify shows what it looks for.'] : undefined);
     }
     if (sub === 'built' || sub === 'checked' || sub === 'advised') {
       const item = words(rest, VALUED)[0];
@@ -1762,7 +1814,7 @@ function cmdBuild(argv) {
         lead.push(['RISK', { tier: risk.tier, signals: risk.signals.join(',') }, item]);
         const lenses = bd.lensesFor(risk);
         if (!lenses.length) return gate(dir, cur, spec, item, lvl, lead);
-        fs.writeFileSync(bd.diffPath(dir, item), diff + heldTestText(dir, item, o) + mk.reviewSection(dir, item) + roundText(o, cfg));
+        fs.writeFileSync(bd.diffPath(dir, item), diff + heldTestText(dir, item, o) + mk.reviewSection(dir, item) + lookText(dir, cfg, item, o, lenses) + roundText(o, cfg));
         for (const a of lenses) lead.push(['DISPATCH', { agent: a, model: dispModel(dir, a) }, item]);
         o.phase = 'review';
         o.review = { expected: lenses, got: {} };
@@ -1794,6 +1846,20 @@ function cmdBuild(argv) {
       // that test and cannot change it. The thing is marked so the person checks it with care.
       const onTest = (m) => /^e2e\//.test(String(m.ref || ''));
       const weak = o.review.expected.flatMap((a) => got[a].must_fix.filter(onTest).map((m) => m.text));
+      const others = o.review.expected.some((a) => got[a].must_fix.some((m) => !onTest(m)));
+      // Once per thing, a test a reviewer says proves less than the check goes back to the tester, beside what was built:
+      // a fix whose own reviewer said its test "passes with or without the fix" reached the person broken.
+      if (weak.length && o.e2e && o.e2e.spec && !o.weakAsked && !others) {
+        o.weakAsked = true;
+        delete o.review;
+        o.retest = { objection: 'A reviewer read your test beside what was built and says it may not prove the person\'s check:\n' + weak.join('\n'), kept: null, review: true };
+        o.tcontract = 0;
+        bd.resetTree(dir);
+        const sent = bd.emit(dir, cur.run, [['ROUND', { cause: 'test' }, item], ['DISPATCH', { agent: 'tester', model: dispModel(dir, 'tester') }, item]]);
+        say(dir, sent.filter((x) => x.c === 'ROUND'), lvl);
+        dispatchTester(dir, cur, spec, item);
+        return 0;
+      }
       if (weak.length && o.e2e) {
         o.e2e.weak = (o.e2e.weak || 0) + weak.length;
         bd.emit(dir, cur.run, weak.map((w) => ['FINDING', { scope: 'in', sev: 'medium', blob: bd.blob(dir, 'The browser test may prove less than the check: ' + w) }, item]));

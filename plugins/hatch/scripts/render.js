@@ -105,6 +105,8 @@ const WORDS = {
     browserOk: 'Hatch already checked this in a browser: passed.',
     browserNo: 'Not checked in a browser: yours to check.',
     browserWeak: 'Checked in a browser, but the test may prove less than you asked: check this one with care.',
+    standIns: (list) => 'The browser check used a stand-in for ' + list.join(', ') + ', so try that part for real.',
+    failedBefore: (said) => 'Built again after your last try, when you said: "' + said + '". Check that first.',
     tryAnswer: 'Say "pass", or say which one didn\'t work and what you saw.',
     wroteWords: (nums) => 'I wrote some of the words in ' + list(nums) + ' myself. Change anything that doesn\'t sound right.',
     onDevice: (lan) => 'on the same wifi, open ' + lan + ' on it (if this computer asks whether to allow connections, say yes); ',
@@ -183,6 +185,8 @@ const WORDS = {
     browserOk: 'Browser test: passed.',
     browserNo: 'No browser test: check by hand.',
     browserWeak: 'Browser test passed, but a reviewer says it proves less than the check: check by hand.',
+    standIns: (list) => 'Stand-ins in the browser test: ' + list.join(', ') + '. Verify against the real service.',
+    failedBefore: (said) => 'Rebuilt after a failed try ("' + said + '"). Retest that first.',
     tryAnswer: 'Say "pass", or name the item that failed and what you saw.',
     wroteWords: (nums) => 'Copy I drafted: ' + list(nums) + '. Edit anything that reads wrong.',
     onDevice: (lan) => 'on the same wifi, open ' + lan + ' on it (if this computer asks whether to allow connections, say yes); ',
@@ -335,6 +339,20 @@ class Ctx {
     let last = null;
     for (const r of this.recs) if (r.c === 'TRY_RESULT' && r.i === i) last = r.f.result;
     return last;
+  }
+
+  /** What the thing's browser test used a stand-in for (another company's page, an email, an AI), from notes/ITEM.standins. */
+  standIns(i) {
+    try { return require('fs').readFileSync(path.join(this.cohdit, 'notes', i + '.standins'), 'utf8').split('\n').map((s) => s.trim()).filter(Boolean); } catch (e) { return []; }
+  }
+
+  /** The person's own words the last time they tried this thing and it failed, when it has been built again since. */
+  failedBefore(i) {
+    let last = null;
+    for (const r of this.recs) if (r.c === 'TRY_RESULT' && r.i === i) last = r;
+    if (!last || last.f.result !== 'fail' || !last.f.blob) return null;
+    const text = ml.readBlob(this.cohdit, last.f.blob, false);
+    return text && text.trim() && !text.startsWith('Tried again') ? text.trim().replace(/\s+/g, ' ').slice(0, 200) : null;
   }
 
   /** The maker's one-line note for the try checklist, from <cohdit>/notes/ITEM.txt; null if none. */
@@ -767,7 +785,7 @@ function statusPlain(c, a, items, waiting, live, lastShared, out) {
     return i.title + (mine ? ' — what I need from you: ' + mine : why ? ' — ' + why : '');
   });
   if (a.all) {
-    section('Built, to try', by.toTry, (i) => i.title);
+    section('Built, to try', by.toTry, (i) => i.title + (c.failedBefore(i.id) ? ' (built again after your try failed: try it again)' : ''));
     section('Finished and tried', by.tried, (i) => i.title);
   }
   if (lastShared) out.push('Live: ' + lastShared.f.url + ' (shared ' + c.ago(lastShared.ts) + ')');
@@ -1322,6 +1340,10 @@ function viewChecklist(c, a) {
       const bc = c.browserChecked(i);
       out.push('   ' + (bc === 'ok' ? w.browserOk : bc === 'weak' ? w.browserWeak : w.browserNo));
     }
+    const stood = c.standIns(i);
+    if (stood.length) out.push('   ' + w.standIns(stood));
+    const before = c.failedBefore(i);
+    if (before) out.push('   ' + w.failedBefore(before));
     const proof = tech ? c.proof(i) : '';
     if (proof) out.push('   Tests: ' + proof);
     if (c.wroteWords(i)) wrote.push(n);

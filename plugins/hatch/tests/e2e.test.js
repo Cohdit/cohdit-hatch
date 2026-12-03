@@ -69,7 +69,8 @@ test('the rules a test is held to: no skip, wait, selector or faking; an expect 
 });
 
 test('what the tester returns, and which paths are the tests\' own', () => {
-  assert.deepEqual(e2.testerReturn('```json\n' + WRITTEN + '\n```'), { verdict: 'written', stand_ins: [] });
+  assert.deepEqual(e2.testerReturn('```json\n' + WRITTEN + '\n```'), { verdict: 'written', stand_ins: [], also: [] });
+  assert.deepEqual(e2.testerReturn('{"verdict":"written","also":["e2e/item-037.spec.ts","app/page.tsx"]}').also, ['e2e/item-037.spec.ts'], 'only finished things\' tests');
   assert.equal(e2.testerReturn('{"verdict":"none","reason":"it only changes a nightly job"}').reason, 'it only changes a nightly job');
   assert.throws(() => e2.testerReturn('{"verdict":"none"}'), /needs a reason/);
   assert.throws(() => e2.testerReturn('{"verdict":"done"}'), /written, none or stands/);
@@ -230,7 +231,7 @@ test('a test that breaks the rules twice, or a thing no screen shows: built with
   }
 });
 
-test('a test that passes before the thing exists is asked for again, then taken as not seen to fail; a flaky test stops the commit', () => {
+test('a test that passes before the thing exists is asked for again, and a second is not taken: the thing says it has none', () => {
   const h = home();
   const dir = idea(h, 'Deps');
   B(h, dir, ['open']);
@@ -239,9 +240,21 @@ test('a test that passes before the thing exists is asked for again, then taken 
   const one = B(h, dir, ['tested', 'ITEM-001', '--return', WRITTEN]);
   assert.equal(one.code, 64);
   assert.match(one.err, /every test passes before the thing is built/);
-  put(dir, 'e2e/item-001.spec.ts', SPEC('package.json', '// flaky\n'));
+  put(dir, 'e2e/item-001.spec.ts', SPEC('package.json'));
   const two = B(h, dir, ['tested', 'ITEM-001', '--return', WRITTEN]);
   assert.equal(two.code, 0, two.err);
+  assert.equal(hintOf(two, 'next'), 'maker', 'built on, without a test that proves nothing');
+  const none = records(dir).filter((x) => x.c === 'FINDING').map((x) => require('../scripts/lib/ledger').readBlob(path.join(dir, '.cohdit'), x.f.blob, dir));
+  assert.ok(none.some((t) => /No browser test for this thing/.test(t)), 'and the person is told');
+});
+
+test('a flaky browser test stops the commit', () => {
+  const h = home();
+  const dir = idea(h, 'Flaky');
+  B(h, dir, ['open']);
+  B(h, dir, ['next']);
+  put(dir, 'e2e/item-001.spec.ts', SPEC('app/grid.txt', '// flaky\n'));
+  assert.equal(B(h, dir, ['tested', 'ITEM-001', '--return', WRITTEN]).code, 0);
   put(dir, 'app/grid.txt', 'A\n');
   const c = B(h, dir, ['commit', '-m', 'Letter grid']);
   assert.equal(c.code, 1);
@@ -365,7 +378,7 @@ test('each of the person\'s checks needs a test titled with it, word for word', 
   assert.match(r.err, /word for word\. Not found: "open it; you see all 26 letters, big"/);
 });
 
-test('the reviewer reads the browser test; what it says against the test goes to the person, and the try list says so', () => {
+test('the reviewer reads the browser test; what it says against it goes back to the tester once, then to the person, and the try list says so', () => {
   const h = home();
   const dir = idea(h, 'Weak');
   B(h, dir, ['open']);
@@ -384,7 +397,10 @@ test('the reviewer reads the browser test; what it says against the test goes to
     r = B(h, dir, ['checked', 'ITEM-001', '--agent', a, '--return', a === 'checker'
       ? '{"verdict":"fail","must_fix":[{"n":1,"ref":"e2e/item-001.spec.ts:4","text":"check 1: the test sees one letter, not all 26"}],"nits":0}' : PASS]);
   }
-  assert.match(r.out, /^Done: "Letter grid"\.$/m, 'the builder is not sent back for a test it cannot see: ' + r.err);
+  assert.equal(hintOf(r, 'next'), 'tester', 'the builder is not sent back for a test it cannot see; the tester reads it again: ' + r.err);
+  assert.match(fs.readFileSync(hintOf(r, 'brief'), 'utf8'), /## A reviewer questioned your test[\s\S]*the test sees one letter, not all 26/);
+  r = B(h, dir, ['tested', 'ITEM-001', '--return', '{"verdict":"stands","reason":"the check asks to see the letters, and the test opens the grid"}']);
+  assert.match(r.out, /^Done: "Letter grid"\.$/m, 'kept: on to the gate, marked for the person: ' + r.err);
   const done = records(dir).filter((x) => x.c === 'DONE' && x.i === 'ITEM-001').pop();
   assert.equal(done.f.weak, 1);
   B(h, dir, ['next']); B(h, dir, ['close']);
@@ -454,4 +470,66 @@ test('"the test is wrong", rewritten: the new test is checked and held like the 
   assert.equal(r.code, 0, r.err + r.out);
   const done = records(dir).filter((x) => x.c === 'DONE').pop();
   assert.equal(done.f.red, 0, 'the rewrite passed at once, against what was built: not claimed as seen to fail');
+});
+
+test('a newer check that contradicts a finished thing\'s test: the tester may bring that test up to date, and it lands with the new thing', () => {
+  const h = home();
+  const dir = idea(h, 'Newer');
+  B(h, dir, ['open']);
+  B(h, dir, ['next']);
+  put(dir, 'e2e/item-001.spec.ts', SPEC('app/grid.txt'));
+  assert.equal(B(h, dir, ['tested', 'ITEM-001', '--return', WRITTEN]).code, 0);
+  put(dir, 'app/grid.txt', 'A\n');
+  assert.equal(B(h, dir, ['commit', '-m', 'the grid']).code, 0);
+  assert.match(finish(h, dir, 'ITEM-001').out, /^Done: "Letter grid"\.$/m);
+  B(h, dir, ['next']);
+  put(dir, 'e2e/item-002.spec.ts', SPEC('app/sound.txt'));
+  assert.equal(B(h, dir, ['tested', 'ITEM-002', '--return', WRITTEN]).code, 0);
+  const q = B(h, dir, ['built', 'ITEM-002', '--return', JSON.stringify({ verdict: 'blocked', blocked: { reason: 'other', text: 'test: hearing a letter now takes a press and hold, but the finished ITEM-001 test (e2e/item-001.spec.ts) taps once' }, findings: [] })]);
+  assert.equal(hintOf(q, 'next'), 'tester', q.err);
+  const brief = fs.readFileSync(hintOf(q, 'brief'), 'utf8');
+  assert.match(brief, /## Finished tests the builder says this thing contradicts\nThey are in the folder: `e2e\/item-001\.spec\.ts`/);
+  assert.match(brief, /"also":\[\]/);
+  put(dir, 'e2e/item-001.spec.ts', SPEC('app/grid.txt', '// press and hold now\n'));
+  const t = B(h, dir, ['tested', 'ITEM-002', '--return', '{"verdict":"written","stand_ins":[],"also":["e2e/item-001.spec.ts"]}']);
+  assert.equal(t.code, 0, t.err);
+  process.env.COHDIT_HOME = h.dir;
+  try { assert.deepEqual(e2.heldFiles(dir, 'ITEM-002'), ['e2e/item-001.spec.ts', 'e2e/item-002.spec.ts']); } finally { delete process.env.COHDIT_HOME; }
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'e2e/item-001.spec.ts'), 'utf8'), /press and hold/, 'the builder sees the finished test as it was');
+  put(dir, 'app/sound.txt', 'A\n');
+  assert.equal(B(h, dir, ['commit', '-m', 'the sound']).code, 0);
+  assert.doesNotMatch(H.git(['show', '--stat', '--format=', 'HEAD'], dir), /e2e\//, 'the builder\'s commit carries no test, and deletes none');
+  assert.match(finish(h, dir, 'ITEM-002').out, /^Done: "Tap to hear"\.$/m);
+  assert.match(H.git(['show', 'main:e2e/item-001.spec.ts'], dir), /press and hold now/, 'the finished test, brought up to date, is on main');
+});
+
+test('the try list says what a browser check stood in for, and what the person said when it last failed', () => {
+  const h = home();
+  const dir = idea(h, 'Stand');
+  B(h, dir, ['open']);
+  B(h, dir, ['next']);
+  put(dir, 'e2e/item-001.spec.ts', SPEC('app/grid.txt'));
+  assert.equal(B(h, dir, ['tested', 'ITEM-001', '--return', '{"verdict":"written","stand_ins":["the sign-in email"]}']).code, 0);
+  put(dir, 'app/grid.txt', 'A\n');
+  assert.equal(B(h, dir, ['commit', '-m', 'the grid']).code, 0);
+  finish(h, dir, 'ITEM-001');
+  B(h, dir, ['next']); B(h, dir, ['close']);
+  const list = H.run('render.js', ['checklist', '--level', 'plain', '--cohdit', path.join(dir, '.cohdit')], { env: h.env }).out;
+  assert.match(list, /The browser check used a stand-in for the sign-in email, so try that part for real\./);
+});
+
+test('the checks on the app as the person meets it: what the development-server check looks for, and the reviewer\'s pictures', () => {
+  const ra = require('../scripts/lib/realapp');
+  const spec = ra.DEV_SPEC('/x/node_modules/@playwright/test');
+  assert.doesNotThrow(() => new (require('vm').Script)(spec), 'the check Hatch writes is valid code');
+  assert.match(spec, /replace\(\/\\s\+\/g/, 'its patterns keep their backslashes');
+  assert.match(spec, /Content Security Policy/, 'a script blocked by the page\'s own policy');
+  assert.match(spec, /scripts never started/, 'a page whose scripts never run: dead buttons, a blank screen');
+  assert.match(spec, /sit on top of each other/, 'the top bar on a computer and a phone');
+  assert.deepEqual(ra.devCheck(H.tmpdir(), { e2e: { command: 'x' } }), { skipped: 'no browser checks in this project' });
+  assert.equal(ra.lookSection({ app: ['/a.png'], mock: [] }), '', 'no pictures of the mock-up: nothing to compare');
+  const s = ra.lookSection({ app: ['/t/app-1-computer.png', '/t/app-2-phone.png'], mock: ['/t/mock-1-computer.png'] });
+  assert.match(s, /# The look: open every picture below/);
+  assert.match(s, /must-fix with ref "look"/);
+  assert.match(s, /\/t\/app-2-phone\.png/);
 });
