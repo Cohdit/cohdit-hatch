@@ -174,7 +174,7 @@ function share(r, work) {
   if (!r || !(work >= 0)) return null;
   const mid = r.mid * work, lo = r.lo * work, hi = r.hi * work;
   if (hi < 0.1) return 'under 0.1%';
-  if (mid > 0 && hi - lo <= mid * 0.4) return 'about ' + fmt(mid);
+  if (mid > 0 && (hi - lo <= mid * 0.4 || fmt(lo) === fmt(hi))) return 'about ' + fmt(mid);   // "0.2–0.2%" says nothing a range should
   return fmt(lo).replace('%', '') + '–' + fmt(hi);
 }
 

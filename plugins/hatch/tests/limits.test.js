@@ -152,3 +152,8 @@ test('builds measured from 0.0.50 or beyond a whole week are ignored; builds tha
   assert.equal(r.mid, 10 / 50, 'ten points over both builds\' work, not twenty');
   assert.equal(lim.rate(all).mid, 20 / 50, 'without the readings each stands alone');
 });
+
+test('a range whose ends round the same is said as one number', () => {
+  const lim = fresh('../scripts/lib/limits');
+  assert.equal(lim.share({ mid: 0.1, lo: 0.08, hi: 0.12, n: 1 }, 2), 'about 0.2%');
+});

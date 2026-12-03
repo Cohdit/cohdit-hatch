@@ -1,5 +1,7 @@
+1 thing ready. Look at this one first.
+
 1. Add a chore
-   Check: Type "Dishes", press Add: it appears in the list
-   Not checked in a browser: yours to check.
+   Hatch could not check this one in a browser.
+   Try: Type "Dishes", press Add: it appears in the list
 
 Say "let me try it" to start it on this computer.

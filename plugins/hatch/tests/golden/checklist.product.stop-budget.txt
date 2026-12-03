@@ -1,9 +1,11 @@
+2 items to test. Review 2 first.
+
 1. Add a chore
-   Check: Type "Dishes", press Add: it appears in the list
    No browser test: check by hand.
+   Try: Type "Dishes", press Add: it appears in the list
 
 2. Tick a chore done
-   Check: Tick Dishes: it moves under Done
    No browser test: check by hand.
+   Try: Tick Dishes: it moves under Done
 
 Say "let me try it" to run it locally.

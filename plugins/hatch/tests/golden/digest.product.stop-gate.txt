@@ -3,4 +3,5 @@ Built 2 of 3 items.
   done      Tick a chore done — tick Dishes: it moves under Done
   blocked   Reset on Sunday — failed tests twice
 Pushed to GitHub: delon/chore-chart.
+1 more item buildable now: say "keep building".
 Next: say "let me try it" to test 2 items.

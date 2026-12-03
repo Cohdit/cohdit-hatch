@@ -1,4 +1,5 @@
 Built 2 of 3 things.
 Set aside: Reset on Sunday — the checks failed twice
 Saved in your GitHub account as chore-chart.
+1 more thing can be built now: say "keep building".
 Next: say "let me try it" and check these 2 things yourself.

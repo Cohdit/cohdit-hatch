@@ -177,7 +177,7 @@ test('wait: returns 0 the moment the capability is there, 3 with a restart hint 
 test('connect: relays the one-time code and the URL, says which capability to wait for', () => {
   const h = home();
   const env = Object.assign({ COHDIT_PROBES: probes(h.dir, {
-    'gh auth login --hostname github.com --git-protocol https --web': { code: 0, out: '! First copy your one-time code: ABCD-1234\nOpen this URL to continue in your web browser: https://github.com/login/device\n' },
+    'gh auth login --hostname github.com --git-protocol https --web --scopes workflow': { code: 0, out: '! First copy your one-time code: ABCD-1234\nOpen this URL to continue in your web browser: https://github.com/login/device\n' },
     [VERCEL + ' login']: { code: 1, err: 'Error: login requires an interactive terminal\n' },
   }) }, h.env);
   const g = H.run('hatch.js', ['connect', 'github'], { env });
@@ -190,6 +190,16 @@ test('connect: relays the one-time code and the URL, says which capability to wa
   assert.equal(v.code, 11);
   assert.match(v.err, /^hint=signin_not_started$/m);
   assert.equal(H.run('hatch.js', ['connect', 'bitbucket'], { env }).code, 64);
+});
+
+test('connect github when already signed in asks only for what the sign-in lacks: changing GitHub automation', () => {
+  const h = home();
+  const env = Object.assign({ COHDIT_PROBES: probes(h.dir, Object.assign({}, EVERYTHING, {
+    'gh auth refresh --hostname github.com --scopes workflow': { code: 0, out: '! First copy your one-time code: WXYZ-9876\nOpen this URL to continue in your web browser: https://github.com/login/device\n' },
+  })) }, h.env);
+  const g = H.run('hatch.js', ['connect', 'github'], { env });
+  assert.equal(g.code, 0, g.err);
+  assert.equal(g.out, 'code=WXYZ-9876\nurl=https://github.com/login/device');
 });
 
 test('doctor command: one name=state line per capability, exit 1 while anything needs a person', () => {

@@ -108,6 +108,25 @@ const WORDS = {
     standIns: (list) => 'The browser check used a stand-in for ' + list.join(', ') + ', so try that part for real.',
     failedBefore: (said) => 'Built again after your last try, when you said: "' + said + '". Check that first.',
     tryAnswer: 'Say "pass", or say which one didn\'t work and what you saw.',
+    leftAfter: (k, names) => {
+      if (k.ready.length) return plural(k.ready.length, 'more thing') + ' can be built now: say "keep building".';
+      const parts = [];
+      if (k.decide.length) parts.push(k.decide.length + ' need' + (k.decide.length === 1 ? 's' : '') + ' your decision (' + names(k.decide) + ')');
+      if (k.fixHere.length) parts.push(k.fixHere.length + ' need' + (k.fixHere.length === 1 ? 's' : '') + ' something only you can fix (' + names(k.fixHere) + ')');
+      if (k.cost.length) parts.push(k.cost.length + ' reached the cost limit for one thing (' + names(k.cost) + ')');
+      if (k.other.length) parts.push(k.other.length + ' stopped on a problem (' + names(k.other) + ')');
+      if (k.waits.length) parts.push(k.waits.length + ' wait' + (k.waits.length === 1 ? 's' : '') + ' on those');
+      return 'Nothing more I can build on my own: ' + parts.join('; ') + '. Say "status" to see what each needs; "keep building" will not move them.';
+    },
+    tryHead: (all, look, rest) => plural(all, 'thing') + ' ready. ' + (look ? 'Look at ' + (look === 1 ? 'this one' : 'these ' + look) + ' first' + (rest ? '; Hatch already saw the other ' + rest + ' work in a browser.' : '.') : 'Hatch already saw them all work in a browser.'),
+    lastSaid: (said) => 'Built again. Last time you said: "' + said + '"',
+    onYourDevice: 'Check this one on your phone or tablet.',
+    notChecked: 'Hatch could not check this one in a browser.',
+    weakShort: 'Hatch\'s browser check may prove less than this needs.',
+    andSame: (n) => '(and ' + n + ' more fixed for the same problem)',
+    moreAfter: (n) => n + ' more to look at; they show once you answer these.',
+    restChecked: (n, names) => 'Hatch already saw these ' + n + ' work: ' + names + '. Glance through the app, then say "the rest are fine", or name one that isn\'t.',
+    tryAnswerShort: 'Say which work ("1 to 3 work"), or what didn\'t and what you saw.',
     wroteWords: (nums) => 'I wrote some of the words in ' + list(nums) + ' myself. Change anything that doesn\'t sound right.',
     onDevice: (lan) => 'on the same wifi, open ' + lan + ' on it (if this computer asks whether to allow connections, say yes); ',
     tried: (n, ok, bad) => n === 0 ? 'Nothing tried yet.' : 'Tried ' + plural(n, 'thing') + ': ' + (bad === 0 ? 'all worked.' : ok + ' worked, ' + bad + " didn't."),
@@ -188,6 +207,25 @@ const WORDS = {
     standIns: (list) => 'Stand-ins in the browser test: ' + list.join(', ') + '. Verify against the real service.',
     failedBefore: (said) => 'Rebuilt after a failed try ("' + said + '"). Retest that first.',
     tryAnswer: 'Say "pass", or name the item that failed and what you saw.',
+    leftAfter: (k, names) => {
+      if (k.ready.length) return plural(k.ready.length, 'more item') + ' buildable now: say "keep building".';
+      const parts = [];
+      if (k.decide.length) parts.push('needs your decision: ' + names(k.decide));
+      if (k.fixHere.length) parts.push('blocked on access or setup: ' + names(k.fixHere));
+      if (k.cost.length) parts.push('per-item cost limit: ' + names(k.cost));
+      if (k.other.length) parts.push('blocked: ' + names(k.other));
+      if (k.waits.length) parts.push(k.waits.length + ' depend on those');
+      return 'Nothing buildable left. ' + parts.join('; ') + '. Run "status" for details.';
+    },
+    tryHead: (all, look, rest) => plural(all, 'item') + ' to test. ' + (look ? 'Review ' + look + ' first' + (rest ? '; the other ' + rest + ' passed browser tests.' : '.') : 'All passed browser tests.'),
+    lastSaid: (said) => 'Rebuilt after a failed try: "' + said + '"',
+    onYourDevice: 'Device check: test it on the phone or tablet.',
+    notChecked: 'No browser test: check by hand.',
+    weakShort: 'Browser test may prove less than the check.',
+    andSame: (n) => '(+' + n + ' more for the same failure)',
+    moreAfter: (n) => n + ' more to review after these.',
+    restChecked: (n, names) => 'Passed browser tests (' + n + '): ' + names + '. Spot-check, then say "the rest are fine", or name one that failed.',
+    tryAnswerShort: 'Say which passed ("1 to 3 pass"), or what failed and what you saw.',
     wroteWords: (nums) => 'Copy I drafted: ' + list(nums) + '. Edit anything that reads wrong.',
     onDevice: (lan) => 'on the same wifi, open ' + lan + ' on it (if this computer asks whether to allow connections, say yes); ',
     tried: (n, ok, bad) => n === 0 ? 'Nothing tested yet.' : 'Tested ' + plural(n, 'item') + ': ' + (bad === 0 ? 'all passed.' : ok + ' passed, ' + bad + ' failed.'),
@@ -339,6 +377,26 @@ class Ctx {
     let last = null;
     for (const r of this.recs) if (r.c === 'TRY_RESULT' && r.i === i) last = r.f.result;
     return last;
+  }
+
+  /** After a build: what is left on the whole list and why it was not built, so "keep building" is said only when it
+   *  would build something. A built app's owner said "build all" again and again while every thing left waited on
+   *  them (a decision, a GitHub permission), and the summary never said so. Null when nothing is left. */
+  leftLine() {
+    const items = (this.spec.items || []).filter((i) => !i.device);
+    const st = (i) => this.statusOf(i);
+    const finished = new Set(items.filter((i) => ['done', 'tried'].includes(st(i))).map((i) => i.id));
+    const lastBlock = (id) => { let b = null; for (const r of this.recs) if (r.c === 'BLOCKED' && r.i === id) b = r; return b; };
+    const ready = [], waits = [], decide = [], fixHere = [], cost = [], other = [];
+    for (const i of items) {
+      if (st(i) === 'queued') ((i.depends || []).every((d) => finished.has(d)) ? ready : waits).push(i);
+      else if (st(i) === 'blocked') {
+        const b = lastBlock(i.id), why = b ? b.f.reason : 'other';
+        (why === 'ambiguous' ? decide : why === 'access' || why === 'env' ? fixHere : why === 'budget' ? cost : other).push(i);
+      }
+    }
+    if (!ready.length && !waits.length && !decide.length && !fixHere.length && !cost.length && !other.length) return null;
+    return this.w.leftAfter({ ready, waits, decide, fixHere, cost, other }, (list) => list.map((i) => '"' + shortTitle(i.title) + '"').join(', '));
   }
 
   /** What the thing's browser test used a stand-in for (another company's page, an email, an AI), from notes/ITEM.standins. */
@@ -847,6 +905,7 @@ function viewDigest(c, a) {
     }
     if (lastShared) out.push('Live: ' + lastShared.f.url);
     out.push(...c.weekRun(rs, usd, picked));
+    if (rs.some((r) => r.c === 'RUN_END')) { const left = c.leftLine(); if (left) out.push(left); }
     if (done && !stop.some((r) => r.f.cause === 'refused')) out.push(w.nextTry(done));
   } else if (skill === 'share') {
     // The link, what is still to check at it, what failed its try and is not rebuilt, what to do if it is
@@ -1294,6 +1353,59 @@ function shortTitle(text) {
   return cutAt(String(text || '').replace(/\s+/g, ' ').trim(), TRY_TITLE_MAX);
 }
 
+/** The try list a person reads: at most FOCUS things that need their eyes (one they failed before, one no browser
+ *  test proved, a stand-in, a device check), each in two short lines, the same complaint once; the things Hatch
+ *  already saw work in a browser folded into one line to glance at. A day of building was twenty-five entries of
+ *  every check word for word, and too much to read. */
+const FOCUS = 5;
+function shortList(c, ids, order, start) {
+  const w = c.w;
+  const why = (i) => {
+    const it = c.item(i) || {};
+    const said = c.failedBefore(i);
+    if (said) return w.lastSaid(cutAt(said, 140));
+    if (it.device) return w.onYourDevice;
+    const bc = c.browserChecked(i);
+    if (!bc) return w.notChecked;
+    if (bc === 'weak') return w.weakShort;
+    const stood = c.standIns(i);
+    return stood.length ? w.standIns(stood) : null;
+  };
+  const look = ids.filter((i) => why(i)), rest = ids.filter((i) => !why(i));
+  const groups = [], same = new Map();
+  for (const i of look) {
+    const said = c.failedBefore(i);
+    if (said && same.has(said)) { same.get(said).push(i); continue; }
+    const g = [i];
+    groups.push(g);
+    if (said) same.set(said, g);
+  }
+  const shown = groups.slice(0, FOCUS), later = groups.slice(FOCUS);
+  const out = [];
+  if (out.length || start) out.push('');
+  out.push(w.tryHead(ids.length, shown.length, rest.length));
+  const wrote = [];
+  for (const g of shown) {
+    const i = g[0], it = c.item(i) || {};
+    const nums = g.map((x) => order.indexOf(x) + 1);
+    const device = it.device && start && start.f.lan ? w.onDevice(start.f.lan) : '';
+    const how = shortLine(c.note(i)) || shortLine((it.criteria || [])[0]) || '?';
+    out.push('', nums.join(', ') + '. ' + shortTitle(c.title(i)) + (g.length > 1 ? ' ' + w.andSame(g.length - 1) : ''));
+    out.push('   ' + why(i));
+    out.push('   Try: ' + (device ? device[0].toUpperCase() + device.slice(1) + how[0].toLowerCase() + how.slice(1) : how));
+    for (const x of g) if (c.wroteWords(x)) wrote.push(order.indexOf(x) + 1);
+  }
+  if (later.length) out.push('', w.moreAfter(later.reduce((n, g) => n + g.length, 0)));
+  if (rest.length) {
+    const names = rest.map((i) => shortTitle(c.title(i)).replace(/[.…]+$/, ''));
+    out.push('', w.restChecked(rest.length, names.length > 6 ? names.slice(0, 6).join(', ') + ' and ' + (names.length - 6) + ' more' : names.join(', ')));
+  }
+  out.push('');
+  if (wrote.length) out.push(w.wroteWords(wrote));
+  out.push(start ? w.tryAnswerShort : w.trySay);
+  return out;
+}
+
 /** checklist view: the live try's address and the things left on its list, numbered as the try
  *  numbered them (the TRY_START event freezes the order), each a short title and one short line of how
  *  to try it; a device check carries the same-wifi address. Without a live try: what a try would cover. */
@@ -1321,6 +1433,7 @@ function viewChecklist(c, a) {
   const out = [];
   if (start) out.push(c.line(start, tech ? 'product' : c.level, rs));
   const order = start ? start.f.items : ids;
+  if (!tech) return out.concat(shortList(c, ids, order, start));
   const wrote = [];
   for (const i of ids) {
     const it = c.item(i) || {};

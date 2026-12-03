@@ -203,8 +203,9 @@ test('the gate: commit refuses failing checks; a logic change goes to the checke
     'Built 2 of 3 things.',
     "Set aside: Letter grid — couldn't finish it",
     'Saved in your GitHub account as abc-friends.',
+    'Nothing more I can build on my own: 1 stopped on a problem ("Letter grid"). Say "status" to see what each needs; "keep building" will not move them.',
     'Next: say "let me try it" and check these 2 things yourself.',
-  ].join('\n'));
+  ].join('\n'), 'and what is left, and why, so "keep building" is said only when it would build something');
   assert.equal(hintOf(close, 'next'), 'try');
   assert.ok(!fs.existsSync(path.join(h.dir, '.cohdit', 'active.json')), 'pointer cleared');
   assert.equal(H.git(['status', '--porcelain'], dir), '', 'the ledger is committed');
@@ -1299,4 +1300,13 @@ test('lanes follow the computer\'s memory: one per 4 GB, at most 8, raised only 
   } finally {
     if (was === undefined) delete process.env.COHDIT_MEM_GB; else process.env.COHDIT_MEM_GB = was;
   }
+});
+
+test('a push the shared copy turns away for good is told from a race: its reason is kept and building it again stops', () => {
+  const bd = require('../scripts/lib/build');
+  assert.match(bd.refusal("! [remote rejected] HEAD -> main (refusing to allow an OAuth App to create or update workflow `.github/workflows/nightly.yml` without `workflow` scope)"), /GitHub automation \(\.github\/workflows\)[\s\S]*connect github again/);
+  assert.match(bd.refusal('remote: error: GH006: Protected branch update failed for refs/heads/main.'), /protected/);
+  assert.match(bd.refusal('remote: Permission to me/app.git denied to other.\nfatal: unable to access: The requested URL returned error: 403'), /may not change this project/);
+  assert.equal(bd.refusal(' ! [rejected]        main -> main (stale info)'), null, 'someone else got there first: trying again helps');
+  assert.equal(bd.refusal('fatal: unable to access: Could not resolve host: github.com'), null, 'the network: another day');
 });

@@ -1,4 +1,7 @@
+1 item to test. Review 1 first.
+
 1. On the iPad
+   Device check: test it on the phone or tablet.
    Try: The list fills the screen
 
 Say "let me try it" to run it locally.

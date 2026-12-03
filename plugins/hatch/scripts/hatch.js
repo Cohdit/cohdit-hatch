@@ -281,11 +281,15 @@ function cmdConnect(argv) {
   const run = doc.runner();
   let cmd, args, waitFor;
   if (what === 'github') {
-    cmd = doc.gh(); args = ['auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web']; waitFor = 'gh_auth';
+    // Workflow changes too: GitHub's default sign-in may not change .github/workflows, and a built app's thing that
+    // added its nightly check could never reach the shared copy.
+    cmd = doc.gh(); args = ['auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web', '--scopes', 'workflow']; waitFor = 'gh_auth';
+    const results = doc.checks(run).filter((x) => x.name === 'gh_auth');
     if (argv.includes('--switch')) {
-      const results = doc.checks(run).filter((x) => x.name === 'gh_auth');
       const user = results.length && results[0].who ? ['--user', results[0].who] : [];
       run(cmd, ['auth', 'logout', '--hostname', 'github.com'].concat(user));
+    } else if (results.length && results[0].state === 'ok') {
+      args = ['auth', 'refresh', '--hostname', 'github.com', '--scopes', 'workflow'];   // signed in already: add what it lacks
     }
   } else if (what === 'vercel') {
     cmd = doc.VERCEL[0]; args = doc.VERCEL.slice(1).concat(['login']); waitFor = 'vercel_auth';
@@ -1086,9 +1090,11 @@ function gate(dir, cur, spec, item, lvl, lead) {
       bd.toMain(dir);
       if (bd.git(['merge', '-q', '--ff-only', o.branch], dir, false) === null) return blocked(dir, cur, item, lvl, 'other', 'the finished work could not be merged onto main', lead);
       landed = true;
-    } else if (bd.pushMain(dir, sha, base) === 'ok') {
-      bd.toMain(dir);
-      landed = true;
+    } else {
+      const pushed = bd.pushMain(dir, sha, base);
+      if (pushed === 'ok') { bd.toMain(dir); landed = true; }
+      // Turned away for good (a permission, a protected main line): building it again would be turned away again.
+      else if (pushed === 'refused') return blocked(dir, cur, item, lvl, 'access', bd.pushMain.why, lead);
     }
   }
   if (!landed) return blocked(dir, cur, item, lvl, 'other', 'the shared copy kept changing while this was finishing; it will be tried again', lead);
@@ -1220,6 +1226,27 @@ function questionTest(dir, cur, spec, item, lvl, text, lead) {
   say(dir, written.filter((x) => x.c === 'ROUND'), lvl);
   dispatchTester(dir, cur, spec, item);
   return 0;
+}
+
+/** What to try first: a thing the person failed before, then one no browser test proved (a device check, none, a
+ *  weak one, a stand-in), then the rest, which Hatch already saw work. Within each, the idea's own order. The try list
+ *  shows the first few and folds the rest into one line, so a day's build is not twenty-five things to read. */
+function tryOrder(dir, items, spec) {
+  const recs = bd.allRecords(dir);
+  const rank = (id) => {
+    const it = spec.items.find((i) => i.id === id) || {};
+    const tries = recs.filter((r) => r.c === 'TRY_RESULT' && r.i === id);
+    const last = tries[tries.length - 1];
+    if (last && last.f.result === 'fail') {
+      const said = last.f.blob ? String(ml.readBlob(sp.cohditDir(dir), last.f.blob, dir) || '') : '';
+      if (!said.startsWith(bd.TRIED_AGAIN)) return 0;
+    }
+    const done = recs.filter((r) => r.c === 'DONE' && r.i === id).pop();
+    const stood = fs.existsSync(path.join(bd.notesDir(dir), id + '.standins'));
+    if (it.device || !done || !(done.f.e2e > 0) || done.f.weak || stood) return 1;
+    return 2;
+  };
+  return items.map((id, n) => [id, rank(id), n]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(([id]) => id);
 }
 
 /** The finished things' browser tests the builder names as contradicting this thing (by file or by number): the tester
@@ -2025,7 +2052,7 @@ async function cmdTry(argv) {
       if (!t || fresh) {
         tr.updateMain(dir);
         spec = sp.load(dir);                                     // titles and notes as the shared copy has them
-        const items = tr.toTry(spec, bd.itemStatus(dir, spec));
+        const items = tryOrder(dir, tr.toTry(spec, bd.itemStatus(dir, spec)), spec);
         if (!items.length) { tr.save(dir, null); sayWord(dir, lvl, 'nothingToTry'); hint('hint', 'nothing'); return 1; }
         t = { run: bd.newRunId(dir), started: ml.utcNow(), items, results: {} };
       }

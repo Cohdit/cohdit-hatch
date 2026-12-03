@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.53 — a try list you can get through; a build that says why it stopped (2026-12-03)
+
+- "Let me try it" after a day of building no longer prints every check of every thing. It shows at most five things
+  that need your eyes (one you failed before, one no browser test could prove, a check that used a stand-in, a
+  device check), two short lines each, with the same complaint once. Everything Hatch already saw work in a
+  browser is one line to glance at: say "the rest are fine". The next five show once you answer.
+- When a build ends, it says what is left on the whole list and why: how many more it can build ("keep building"),
+  or that what is left waits on you (a decision, a permission, a cost limit), so "keep building" is said only when
+  it would build something.
+- A push GitHub turns away for good (a change to the project's GitHub automation without the permission for it, a
+  protected main line, the wrong account) is no longer called "the shared copy kept changing" and rebuilt on every
+  "build all". It is set aside once, with the real reason and what fixes it.
+- Signing in to GitHub now asks for permission to change the project's GitHub automation too; "connect github" when
+  already signed in adds it.
+- A weekly-limit range whose two ends round the same ("0.2–0.2%") is said as one number.
+
 ## 0.0.52 — checks you can trust: the app as you meet it (2026-12-03)
 
 - Before every commit, Hatch now opens the app the way you try it (the development server) on a computer and a

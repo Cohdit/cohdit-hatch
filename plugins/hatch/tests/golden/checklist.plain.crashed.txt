@@ -1,9 +1,11 @@
+2 things ready. Look at these 2 first.
+
 1. Add a chore
-   Check: Type "Dishes", press Add: it appears in the list
-   Not checked in a browser: yours to check.
+   Hatch could not check this one in a browser.
+   Try: Type "Dishes", press Add: it appears in the list
 
 2. Tick a chore done
-   Check: Tick Dishes: it moves under Done
-   Not checked in a browser: yours to check.
+   Hatch could not check this one in a browser.
+   Try: Tick Dishes: it moves under Done
 
 Say "let me try it" to start it on this computer.

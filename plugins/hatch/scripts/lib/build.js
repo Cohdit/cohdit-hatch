@@ -254,14 +254,32 @@ function startBase(dir) {
 
 /** Advance the shared main to `sha`, a fast-forward only: a lease would let a non-fast-forward through and
  *  throw away what others merged. Returns 'ok' | 'rejected' (someone else got there first, or `sha` is not
- *  ahead of main) | 'no_remote'. */
+ *  ahead of main: trying again helps) | 'refused' (the shared copy turned it away for a reason trying again never
+ *  fixes; `pushMain.why` says what) | 'no_remote'. */
 function pushMain(dir, sha, expected) {
+  pushMain.why = null;
   if (!hasRemote(dir)) return 'no_remote';
   if (!fastForward(dir, sha)) return 'rejected';
   const lease = expected ? 'refs/heads/main:' + expected : 'refs/heads/main';
   const r = gitNet(['push', '-q', 'origin', sha + ':refs/heads/main', '--force-with-lease=' + lease], dir);
   if (r.code === 0) { fetch(dir); return 'ok'; }
+  const why = refusal(r.err);
+  if (why) { pushMain.why = why; return 'refused'; }
   return 'rejected';
+}
+
+/** Why the shared copy turned a push away for good, in plain words with what fixes it, or null when it was a race
+ *  (another change got there first) or the network. A built app's thing was rebuilt on every "build all" for a day,
+ *  each time set aside as "the shared copy kept changing", when GitHub was refusing its automation file. */
+function refusal(err) {
+  const e = String(err || '');
+  if (/\bworkflow\b.*scope|without .?workflow.? scope|refusing to allow .* to create or update workflow/i.test(e)) {
+    return 'GitHub refused it: this thing changes the project\'s GitHub automation (.github/workflows), and the GitHub sign-in on this computer is not allowed to. Sign in to GitHub again allowing workflow changes (say "connect github again"), then ask to try it again.';
+  }
+  if (/protected branch|GH006|required status check|branch is protected/i.test(e)) return 'GitHub refused it: the main line is protected there, so only a reviewed pull request may change it. Turn that protection off for this project, or ask for the change to go in by hand.';
+  if (/permission .*denied|403|not allowed to push|write access .*not granted|Authentication failed|could not read Username/i.test(e)) return 'GitHub refused it: the account signed in on this computer may not change this project. Sign in with the account that owns it (say "connect github again").';
+  if (/\[remote rejected\]|pre-receive hook declined|file .* exceeds|large files/i.test(e)) return 'GitHub refused it: ' + e.split('\n').map((l) => l.trim()).filter((l) => /rejected|declined|exceeds|error/i.test(l)).slice(0, 2).join(' ').slice(0, 300);
+  return null;
 }
 
 /** Commit everything under .cohdit/ on this copy's main line and push it: fetch, replay onto the shared
@@ -1338,7 +1356,7 @@ module.exports = {
   CASE_KINDS, ensureLineCoverage, proof, noteSetAside, learned,
   Invalid, DEFAULT_ITEMS, DEFAULT_CAPS, USD_CAPS, wanted, DEFAULT_VERIFY, LONG_MS, NET_MS, LIVE_MIN, STALE_CLAIM_H, TOPIC, AGENTS, TERMINAL,
   cohditDir, notesDir, readCfg, saveCfg, level, blob, emit, spoolFile, flush,
-  git, gitNet, hasRemote, headSha, fullSha, currentBranch, isPrimary, mainBranch, resetTree, dirtyPaths, fetch, remoteMain, toMain, rebaseOnto, fastForward, baseSha, startBase, keepWork, pushMain, commitLedger, landMain, land, agentModel,
+  git, gitNet, hasRemote, headSha, fullSha, currentBranch, isPrimary, mainBranch, resetTree, dirtyPaths, fetch, remoteMain, toMain, rebaseOnto, fastForward, baseSha, startBase, keepWork, pushMain, refusal, commitLedger, landMain, land, agentModel,
   active, saveActive, isLive, setPointer, clearPointer, newRunId, runStart, stopBefore, abandon,
   linkSettings, allRecords, itemStatus, lastFailNote, TRIED_AGAIN, branchFor, remoteClaims, candidates, waiting, startItem, claim, releaseClaim, writeNote, writeMeasured, markWords, readNote,
   scaffold, ensureRepo, fetchIdea, workDir, sideCopy, laneCount, installDeps, openLanes, laneGroup, homeDir, lanesMax, memGb, GB_PER_LANE, findSideCopy, removeSideCopy, sweepSideCopies, brief, testerBrief, testerPath, baselineFor, expertSections, itemAbout, scanBrief, briefPath, diffPath, consultPath, scanPath, rolePath, writeRole, writeConsult, hatchCmd, refusalClause,

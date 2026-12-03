@@ -405,7 +405,7 @@ test('the reviewer reads the browser test; what it says against it goes back to 
   assert.equal(done.f.weak, 1);
   B(h, dir, ['next']); B(h, dir, ['close']);
   const list = H.run('render.js', ['checklist', '--level', 'plain', '--cohdit', path.join(dir, '.cohdit')], { env: h.env }).out;
-  assert.match(list, /1\. Letter grid\n   Check: Open it; you see all 26 letters, big\n   Checked in a browser, but the test may prove less than you asked: check this one with care\./);
+  assert.match(list, /1\. Letter grid\n   Hatch's browser check may prove less than this needs\.\n   Try: /);
 });
 
 test('a check nobody could verify is named to the interviewer: "works" with nothing to see and no example', () => {

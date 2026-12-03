@@ -1,5 +1,7 @@
+1 thing ready. Look at this one first.
+
 1. Tick a chore done
-   Check: Tick Dishes: it moves under Done
-   Not checked in a browser: yours to check.
+   Hatch could not check this one in a browser.
+   Try: Tick Dishes: it moves under Done
 
 Say "let me try it" to start it on this computer.

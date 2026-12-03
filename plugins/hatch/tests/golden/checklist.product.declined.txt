@@ -1,5 +1,7 @@
+1 item to test. Review 1 first.
+
 1. Tick a chore done
-   Check: Tick Dishes: it moves under Done
    No browser test: check by hand.
+   Try: Tick Dishes: it moves under Done
 
 Say "let me try it" to run it locally.
