@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.54 — Hatch cleans up after itself and keeps memory in check (2026-12-03)
+
+- A try app nobody is using (open more than a day, or whose project is gone) is stopped when a try or a build
+  starts, in every project on the computer. Each is a whole development server, about half a gigabyte, and forgotten
+  ones held ports and memory for weeks. The next "let me try it" starts it again.
+- How many things a build makes at once now follows the memory that is free when it starts, not the computer's
+  total: other Claude sessions and app servers open beside a build nearly ran a computer out of memory. Close what
+  you are not using and Hatch builds more at once.
+- The heavier checks (the development server, the pictures for the reviewer, a test run on the code from before a
+  change) take turns across lanes, so their extra memory is one check's at a time.
+- Hatch's own tests stop every app they start, and their stand-in server stops itself: twenty were left holding
+  ports 3002 to 3024.
+
 ## 0.0.53 — a try list you can get through; a build that says why it stopped (2026-12-03)
 
 - "Let me try it" after a day of building no longer prints every check of every thing. It shows at most five things

@@ -1473,6 +1473,7 @@ function cmdBuild(argv) {
       const want = runWant(rest);
       const spec = sp.load(dir);
       ensureLimits();
+      tr.sweepStale(dir);                                         // a build needs the memory forgotten try apps hold
       if (spec.refused) {
         hint('dir', dir);
         say(dir, [bd.stopBefore(dir, 'refused').stop], lvl);
@@ -2029,6 +2030,7 @@ async function cmdTry(argv) {
     let t = tr.current(dir);
     if (t && tr.isStale(t)) { tr.end(dir, t, 'crashed'); t = null; }
     if (sub === 'start') {
+      tr.sweepStale(dir);                                         // forgotten try apps elsewhere give their memory back first
       const build = bd.active(dir);
       if (build && build.skill === 'share' && !sh.pending(dir)) sh.closeIdle(dir, build);   // a question never answered is not a crash
       if (build && build.skill === 'build') {

@@ -66,6 +66,24 @@ function isStale(t) {
   return ml.hoursBetween(ml.parseTs(ml.utcNow()), ml.parseTs(t.started)) > ml.STALE_RUN_H;
 }
 
+/** Stop every try app Hatch started that nobody is using: in any project of this computer, a try a day old, or one
+ *  whose project is gone. Each is a whole development server (about half a gigabyte), and forgotten ones held ports
+ *  and memory for weeks. The try's record stays; the next "let me try it" starts the app again. Returns how many. */
+function sweepStale(except) {
+  let n = 0;
+  for (const p of (sp.registry().projects || [])) {
+    if (!p || !p.path || (except && path.resolve(p.path) === path.resolve(except))) continue;
+    let t = null;
+    try { t = current(p.path); } catch (e) { continue; }
+    if (!t || !t.pid || !appAlive(t)) continue;
+    if (!isStale(t) && fs.existsSync(p.path)) continue;
+    tools.stopProcess(t.pid);
+    try { save(p.path, Object.assign(t, { pid: undefined })); } catch (e) { /* the folder is gone */ }
+    n += 1;
+  }
+  return n;
+}
+
 /** The things to try, in the idea's order: every finished thing not yet tried, and every device check
  *  once something has been finished (it needs an app to open). A bug a scan found is proved by its
  *  test, never by the person: it is not on the list. */
@@ -220,6 +238,6 @@ function end(dir, t, outcome) {
 }
 
 module.exports = {
-  PORT_FROM, START_MS, current, save, bootTime, owns, appAlive, isStale, toTry, resolveItem, taken, freePort, lanAddress,
+  PORT_FROM, START_MS, current, save, sweepStale, bootTime, owns, appAlive, isStale, toTry, resolveItem, taken, freePort, lanAddress,
   startApp, waitUp, logTail, updateMain, ensurePackages, launch, end,
 };

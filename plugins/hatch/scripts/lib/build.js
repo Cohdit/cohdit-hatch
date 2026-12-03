@@ -66,6 +66,31 @@ function lanesMax() {
   const gb = Number(process.env.COHDIT_MEM_GB) || os.totalmem() / 2 ** 30;
   return Math.max(1, Math.min(LANES_CEILING, Math.floor(gb / GB_PER_LANE)));
 }
+/** The memory free for a build right now, in GB: what the system could hand out without swapping (free, and pages it
+ *  can drop). Other windows, sessions and apps hold the rest, so lanes are sized on this, never on the total: a
+ *  computer with other Claude sessions and app servers open nearly ran out with four lanes. COHDIT_MEM_GB pins it. */
+function availableGb() {
+  if (process.env.COHDIT_MEM_GB) return Number(process.env.COHDIT_MEM_GB);
+  try {
+    if (process.platform === 'darwin') {
+      // The system's own measure, which counts memory it can compress; free pages alone undercount a working Mac.
+      const mp = spawnSync('memory_pressure', [], { encoding: 'utf8', timeout: 5000 }).stdout || '';
+      const pct = Number((/free percentage:\s*(\d+)%/.exec(mp) || [])[1]);
+      if (pct) return os.totalmem() * pct / 100 / 2 ** 30;
+      const v = spawnSync('vm_stat', [], { encoding: 'utf8', timeout: 3000 }).stdout || '';
+      const size = Number((/page size of (\d+) bytes/.exec(v) || [])[1]) || 4096;
+      const pages = (k) => Number((new RegExp('Pages ' + k + ':\\s+(\\d+)').exec(v) || [])[1]) || 0;
+      const n = pages('free') + pages('inactive') + pages('speculative') + pages('purgeable');
+      if (n) return n * size / 2 ** 30;
+    }
+    if (process.platform === 'linux') {
+      const kb = Number((/MemAvailable:\s+(\d+)/.exec(fs.readFileSync('/proc/meminfo', 'utf8')) || [])[1]);
+      if (kb) return kb / 2 ** 20;
+    }
+  } catch (e) { /* fall through */ }
+  return os.freemem() / 2 ** 30;
+}
+
 /** This computer's memory in whole GB, for the person to read. */
 function memGb() { return Math.round(Number(process.env.COHDIT_MEM_GB) || os.totalmem() / 2 ** 30); }
 const DEFAULT_VERIFY = 'npm test && npm run build';
@@ -618,6 +643,7 @@ function scaffold(dir, spec, cfg) {
     // a stand-in for the framework's dev server: answers on the port and host it is given
     fs.writeFileSync(path.join(dir, 'server.js'), "const a = process.argv; const port = Number(a[a.indexOf('-p') + 1]); const host = a[a.indexOf('-H') + 1];\n"
       + "if (process.env.COHDIT_FAKE_DEV === 'die') process.exit(1);\n"
+      + "setTimeout(() => process.exit(0), 10 * 60000);\n"   // a stand-in never outlives its test by long, whoever forgets it
       + "require('http').createServer((q, s) => s.end('ok')).listen(port, host, () => console.log('ready on ' + host + ':' + port));\n");
     if (process.env.COHDIT_FAKE_E2E) {                           // a stand-in for the browser runner, see FAKE_E2E below
       fs.writeFileSync(path.join(dir, 'e2e-fake.js'), FAKE_E2E);
@@ -823,7 +849,8 @@ function removeSideCopy(dir) {
 
 /** How many lanes this run may use: the cap, at most what this computer carries, and never more than there is to build. */
 function laneCount(cfg, spec, status, want) {
-  const cap = Math.max(1, Math.min(lanesMax(), Number((cfg.caps || {}).lanes) || 1));
+  const fits = Math.floor(availableGb() / GB_PER_LANE);              // what is free now, not what the computer has
+  const cap = Math.max(1, Math.min(lanesMax(), fits, Number((cfg.caps || {}).lanes) || 1));
   const left = spec.items.filter((i) => !i.device && status.get(i.id) === 'queued' && wanted(want, i)).length;
   const asked = want && want.items ? want.items : Infinity;
   return Math.max(1, Math.min(cap, left, asked));
@@ -1359,6 +1386,6 @@ module.exports = {
   git, gitNet, hasRemote, headSha, fullSha, currentBranch, isPrimary, mainBranch, resetTree, dirtyPaths, fetch, remoteMain, toMain, rebaseOnto, fastForward, baseSha, startBase, keepWork, pushMain, refusal, commitLedger, landMain, land, agentModel,
   active, saveActive, isLive, setPointer, clearPointer, newRunId, runStart, stopBefore, abandon,
   linkSettings, allRecords, itemStatus, lastFailNote, TRIED_AGAIN, branchFor, remoteClaims, candidates, waiting, startItem, claim, releaseClaim, writeNote, writeMeasured, markWords, readNote,
-  scaffold, ensureRepo, fetchIdea, workDir, sideCopy, laneCount, installDeps, openLanes, laneGroup, homeDir, lanesMax, memGb, GB_PER_LANE, findSideCopy, removeSideCopy, sweepSideCopies, brief, testerBrief, testerPath, baselineFor, expertSections, itemAbout, scanBrief, briefPath, diffPath, consultPath, scanPath, rolePath, writeRole, writeConsult, hatchCmd, refusalClause,
+  scaffold, ensureRepo, fetchIdea, workDir, sideCopy, laneCount, installDeps, openLanes, laneGroup, homeDir, lanesMax, memGb, availableGb, GB_PER_LANE, findSideCopy, removeSideCopy, sweepSideCopies, brief, testerBrief, testerPath, baselineFor, expertSections, itemAbout, scanBrief, briefPath, diffPath, consultPath, scanPath, rolePath, writeRole, writeConsult, hatchCmd, refusalClause,
   parseReturn, makerReturn, checkerReturn, advisorReturn, risk, loadLenses, lensesFor, dependencies, coverage, ROLES,
 };

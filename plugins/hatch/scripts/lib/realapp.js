@@ -25,6 +25,26 @@ const e2 = require('./e2e');
 const tools = require('./tools');
 
 const RUN_MS = 6 * 60000;
+const TURN_WAIT_MS = 15 * 60000;                               // how long a lane waits for another lane's heavy check
+
+/** One heavy check at a time on this computer (each starts a server, a build or a browser of its own): lanes take
+ *  turns, so the extra memory is one check's, never one per lane. A turn held by a process that is gone is taken. */
+function oneAtATime(fn) {
+  const lock = path.join(require('./spec').homeDir(), '.cohdit', 'heavy-check.lock');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  const until = Date.now() + TURN_WAIT_MS;
+  for (;;) {
+    try { fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); break; } catch (e) {
+      let holder = 0;
+      try { holder = Number(fs.readFileSync(lock, 'utf8')); } catch (x) { continue; }
+      let alive = false;
+      try { process.kill(holder, 0); alive = true; } catch (x) { alive = x.code === 'EPERM'; }
+      if (!alive || Date.now() > until) { fs.rmSync(lock, { force: true }); continue; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+    }
+  }
+  try { return fn(); } finally { try { if (Number(fs.readFileSync(lock, 'utf8')) === process.pid) fs.rmSync(lock, { force: true }); } catch (e) { /* gone */ } }
+}
 const DEV_PORT_SHIFT = 1000;                                   // the development server's port, away from the tests' own
 
 /** The project's own config file, or null. */
@@ -140,7 +160,8 @@ function openDevPort(dir) {
  * The development server, on a computer and a phone. Returns {ok:true} | {ok:false, text} (what the builder reads)
  * | {skipped: why} when it cannot be run here (no project config, no Playwright, no development server).
  */
-function devCheck(dir, cfg) {
+function devCheck(dir, cfg) { return oneAtATime(() => devCheckNow(dir, cfg)); }
+function devCheckNow(dir, cfg) {
   if (!e2.enabled(cfg) || !configFile(dir) || !pwModule(dir)) return { skipped: 'no browser checks in this project' };
   if (!fs.existsSync(path.join(dir, 'package.json')) || !((ml.readJson(path.join(dir, 'package.json'), {}).scripts || {}).dev)) return { skipped: 'no development server' };
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hatch-dev-'));
@@ -184,7 +205,8 @@ function pngs(root) {
  * mock-up screens. Written under `into` (kept until the review is over). Returns {app:[paths], mock:[paths]};
  * either may be empty. Never throws.
  */
-function shots(dir, cfg, item, specFiles, mockFiles, into) {
+function shots(dir, cfg, item, specFiles, mockFiles, into) { return oneAtATime(() => shotsNow(dir, cfg, item, specFiles, mockFiles, into)); }
+function shotsNow(dir, cfg, item, specFiles, mockFiles, into) {
   const got = { app: [], mock: [] };
   try {
     if (!e2.enabled(cfg) || !configFile(dir) || !pwModule(dir)) return got;
@@ -255,7 +277,8 @@ function lookSection(got) {
  * one fails there (the test can tell the change apart), false when every one passes (it proves nothing), null when
  * it could not be run. The copy shares this folder's packages and settings files.
  */
-function redAt(dir, cfg, sha, files) {
+function redAt(dir, cfg, sha, files) { return oneAtATime(() => redAtNow(dir, cfg, sha, files)); }
+function redAtNow(dir, cfg, sha, files) {
   const at = fs.mkdtempSync(path.join(os.tmpdir(), 'hatch-before-'));
   fs.rmSync(at, { recursive: true, force: true });
   try {

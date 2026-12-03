@@ -33,8 +33,27 @@ function tmpdir() {
   tmps.push(d);
   return fs.realpathSync(d);
 }
+/** Every app a test started (a try records its pid in .cohdit/local.json) is stopped before its folder goes: a
+ *  started app outlives the test, and twenty of them once held ports 3002 to 3024 for weeks. */
+function stopApps(root) {
+  const walk = (d, depth) => {
+    let list = [];
+    try { list = fs.readdirSync(d, { withFileTypes: true }); } catch (e) { return; }
+    for (const e of list) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory() && e.name !== 'node_modules' && e.name !== '.git' && depth < 6) walk(p, depth + 1);
+      else if (e.name === 'local.json' && path.basename(d) === '.cohdit') {
+        try {
+          const pid = (JSON.parse(fs.readFileSync(p, 'utf8')).try || {}).pid;
+          if (pid) { try { process.kill(-pid, 'SIGTERM'); } catch (x) { try { process.kill(pid, 'SIGTERM'); } catch (y) { /* gone */ } } }
+        } catch (x) { /* not ours */ }
+      }
+    }
+  };
+  walk(root, 0);
+}
 process.on('exit', () => {
-  for (const d of tmps) fs.rmSync(d, { recursive: true, force: true });
+  for (const d of tmps) { stopApps(d); fs.rmSync(d, { recursive: true, force: true }); }
 });
 
 /** Spawn `node scripts/<script> args…` in cwd with stdin input. Returns {code, out, err}. */

@@ -533,3 +533,19 @@ test('the checks on the app as the person meets it: what the development-server 
   assert.match(s, /must-fix with ref "look"/);
   assert.match(s, /\/t\/app-2-phone\.png/);
 });
+
+test('lanes take turns at the heavy checks, and a turn held by a process that is gone is taken', () => {
+  const home = H.tmpdir();
+  process.env.COHDIT_HOME = home;
+  try {
+    const lock = path.join(home, '.cohdit', 'heavy-check.lock');
+    fs.mkdirSync(path.dirname(lock), { recursive: true });
+    fs.writeFileSync(lock, '999999');                            // a lane that crashed holding its turn
+    delete require.cache[require.resolve('../scripts/lib/realapp')];
+    const ra = require('../scripts/lib/realapp');
+    const t0 = Date.now();
+    assert.deepEqual(ra.devCheck(H.tmpdir(), { e2e: { command: 'x' } }), { skipped: 'no browser checks in this project' });
+    assert.ok(Date.now() - t0 < 5000, 'not kept waiting by a dead holder');
+    assert.equal(fs.existsSync(lock), false, 'the turn is given back');
+  } finally { delete process.env.COHDIT_HOME; }
+});
