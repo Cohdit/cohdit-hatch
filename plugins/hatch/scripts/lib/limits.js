@@ -14,7 +14,7 @@
  * build's reading is an upper bound and the calibration drops builds far above the rest.
  *
  *   readings.jsonl  {ts, week, week_reset, five, five_reset}   appended on a change, and every 10 minutes
- *   samples.json    {run: {work, pct, at}}                      one per measured build, from any project
+ *   samples.json    {run: {work, pct, at, v}}                   one per measured build, from any project
  *   wrap.json       {statusLine}                                the person's own status line, run after ours
  */
 const fs = require('fs');
@@ -26,6 +26,7 @@ const GRACE_MS = 3 * 60000;         // a reading this soon after a build ends st
 const DEAD_MS = 25 * 60000;         // a build this long with no reading inside it: the recorder was not running
 const OUTLIER = 2.5;                // a build whose rate is this many times the median had other windows busy beside it
 const MIN_WORK = 0.5;               // a run under this much work is all rounding; it calibrates nothing
+const SAMPLE_V = 2;                 // samples from 0.0.50 counted every idle window's older figure as use; they are ignored
 
 function home() { return path.join(process.env.COHDIT_HOME || os.homedir(), '.cohdit', 'limits'); }
 function readingsPath() { return path.join(home(), 'readings.jsonl'); }
@@ -56,25 +57,50 @@ const ms = (ts) => Date.parse(ts);
 function usedBetween(rs, t0, t1) {
   const a = ms(t0), b = ms(t1);
   if (!(a <= b)) return null;
-  let start = null;
-  for (const r of rs) { if (ms(r.ts) <= a) start = r; else break; }
-  if (!start || (start.week_reset && start.week_reset * 1000 <= a)) return null;
-  const inside = rs.filter((r) => ms(r.ts) > a && ms(r.ts) <= b + GRACE_MS);
-  if (!inside.length && b - a > DEAD_MS) return null;
-  let cur = start.week, reset = start.week_reset, pct = 0;
-  for (const r of inside) {
-    if (r.week_reset !== reset) { pct += r.week; reset = r.week_reset; cur = r.week; continue; }
-    if (r.week > cur) pct += r.week - cur;
-    cur = r.week;
+  let st = null, from = null, pct = 0;
+  for (const r of rs) {
+    const t = ms(r.ts);
+    if (t > b + GRACE_MS) break;
+    if (t > a && from === null) {                                 // the first reading inside: the week as it stood at the start
+      if (!st || (st.reset && st.reset * 1000 <= a)) return null;
+      from = st.week;
+    }
+    const k = step(st, r);
+    if (t > a && st) pct += k.week_reset > st.reset ? k.week : k.week - st.week;
+    st = { reset: k.week_reset, week: k.week };
   }
-  return { pct, from: start.week, to: cur };
+  if (from === null) {                                            // nothing inside the window
+    if (!st || (st.reset && st.reset * 1000 <= a) || b - a > DEAD_MS) return null;
+    return { pct: 0, from: st.week, to: st.week };
+  }
+  return { pct, from, to: st.week };
 }
 
-/** The newest reading, or null; `stale` when its week has already reset. */
+/** One reading folded into the week so far ({reset, week}): a later week starts again; in the same week only a higher
+ *  reading counts, because every open window draws its own status line and an idle one repeats an older, lower figure. */
+function step(st, r) {
+  const reset = r.week_reset || 0;
+  if (!st || reset > st.reset) return { week_reset: reset, week: r.week };
+  if (reset === st.reset && r.week > st.week) return { week_reset: reset, week: r.week };
+  return { week_reset: st.reset, week: st.week };
+}
+
+/** Where the week stands, from every reading: the highest of the latest week, or null; `stale` when it has reset since. */
 function latest(rs, nowMs) {
-  const r = rs.length ? rs[rs.length - 1] : null;
-  if (!r) return null;
-  return Object.assign({}, r, { stale: !!(r.week_reset && r.week_reset * 1000 <= nowMs) });
+  if (!rs.length) return null;
+  let st = null, five = null;
+  for (const r of rs) {
+    const k = step(st, r);
+    st = { reset: k.week_reset, week: k.week };
+    if (typeof r.five === 'number') {
+      const fr = r.five_reset || 0;
+      if (!five || fr > five.reset) five = { reset: fr, v: r.five };
+      else if (fr === five.reset && r.five > five.v) five.v = r.five;
+    }
+  }
+  const out = { ts: rs[rs.length - 1].ts, week: st.week, week_reset: st.reset || null, stale: !!(st.reset && st.reset * 1000 <= nowMs) };
+  if (five) { out.five = five.v; out.five_reset = five.reset || null; }
+  return out;
 }
 
 /** The builds measured on this computer, from every project: {run: {work, pct, at}}. */
@@ -86,7 +112,8 @@ function learn(run, t0, t1, work) {
   const used = usedBetween(readings(), t0, t1);
   if (!used) return null;
   const all = samples();
-  all[run] = { work: Math.round(work * 100) / 100, pct: used.pct, at: t1 };
+  if (used.pct > 100) return null;                                // no build takes more than a whole week: a bad reading
+  all[run] = { work: Math.round(work * 100) / 100, pct: used.pct, from: t0, at: t1, v: SAMPLE_V };
   try {
     fs.mkdirSync(home(), { recursive: true });
     const tmp = samplesPath() + '.' + process.pid;
@@ -99,8 +126,8 @@ function learn(run, t0, t1, work) {
 /** Percent of the week per unit of work, from the samples: {mid, lo, hi, n} or null before any build was measured.
  *  Each sample's two readings are whole percents, so each is off by up to one point either way: the range says so.
  *  With three or more, a build far above the median had other windows busy beside it and is left out. */
-function rate(all) {
-  let list = Object.values(all || {}).filter((s) => s && s.work >= MIN_WORK && typeof s.pct === 'number' && s.pct >= 0);
+function rate(all, rs) {
+  let list = together(Object.values(all || {}).filter((s) => s && s.v >= SAMPLE_V && s.work >= MIN_WORK && typeof s.pct === 'number' && s.pct >= 0 && s.pct <= 100), rs);
   if (!list.length) return null;
   if (list.length >= 3) {
     const rates = list.map((s) => s.pct / s.work).sort((x, y) => x - y);
@@ -110,6 +137,29 @@ function rate(all) {
   const W = list.reduce((t, s) => t + s.work, 0), P = list.reduce((t, s) => t + s.pct, 0), n = list.length;
   if (P === 0 && n < 2) return null;                         // one quiet build says nothing yet
   return { mid: P / W, lo: Math.max(0, P - n) / W, hi: (P + n) / W, n };
+}
+
+/** Builds that ran at the same time (two projects, or two windows) all moved the one week, so each one's window holds the
+ *  others' use too. Overlapping ones are measured as one: their work added up, against what the week moved over the
+ *  whole stretch from the readings. Without the readings, or a start, a sample stands alone. */
+function together(list, rs) {
+  if (!rs || !rs.length) return list;
+  const timed = list.filter((s) => s.from && s.at).sort((x, y) => (x.from < y.from ? -1 : 1));
+  const out = list.filter((s) => !(s.from && s.at));
+  let g = null;
+  const close = () => {
+    if (!g) return;
+    if (g.n === 1) { out.push(g.one); return; }
+    const used = usedBetween(rs, g.from, g.at);
+    if (used && used.pct <= 100) out.push({ work: g.work, pct: used.pct });
+  };
+  for (const s of timed) {
+    if (g && s.from <= g.at) { g.work += s.work; g.n += 1; if (s.at > g.at) g.at = s.at; continue; }
+    close();
+    g = { from: s.from, at: s.at, work: s.work, n: 1, one: s };
+  }
+  close();
+  return out;
 }
 
 /** A share of the week, worded: "0.3%", "3.4%", "12%", "under 0.1%". */

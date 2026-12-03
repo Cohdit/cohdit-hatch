@@ -253,7 +253,7 @@ class Ctx {
     // On a Claude plan: the weekly limit's readings and its rate per unit of work (lib/limits.js). Without them every
     // view reads as before, in tokens and list prices.
     this.week = lim.readings();
-    this.weekRate = lim.rate(lim.samples());
+    this.weekRate = lim.rate(lim.samples(), this.week);
   }
 
   /** Each thing's work score (list-price dollars) in `recs`: Map item → usd. */
@@ -274,7 +274,10 @@ class Ctx {
     const used = lim.usedBetween(this.week, rs[0].ts, rs[rs.length - 1].ts);
     const r = this.weekRate;
     let head = null;
-    if (used) head = 'This build used ' + (used.pct ? 'about ' + used.pct + '%' : 'under 1%') + ' of your weekly Claude limit (' + used.from + '% → ' + used.to + '%).';
+    // With a measured rate, the build's own work says its share: the week's move also holds any other build or window
+    // running at the same time.
+    if (r && usd && used) head = 'This build used ' + lim.share(r, usd) + ' of your weekly Claude limit (the week went ' + used.from + '% → ' + used.to + '%, with anything else running beside it).';
+    else if (used) head = 'This build used ' + (used.pct ? 'about ' + used.pct + '%' : 'under 1%') + ' of your weekly Claude limit (' + used.from + '% → ' + used.to + '%).';
     else if (r && usd) head = 'This build used ' + lim.share(r, usd) + ' of your weekly Claude limit.';
     if (!head) return [];
     const work = this.workByItem(rs);

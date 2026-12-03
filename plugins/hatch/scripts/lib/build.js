@@ -719,7 +719,26 @@ function sideCopy(primary, spec) {
   const at = remoteMain(primary) || fullSha(primary, 'main');
   git(['worktree', 'prune'], primary, false);                     // a copy deleted by hand is forgotten first
   git(['worktree', 'add', '-q', '-B', 'hatch/' + path.basename(dir), dir, at], primary);
+  linkSettings(primary, dir);
   return dir;
+}
+
+/** The app's own settings files (`.env`, `.env.local`, …) are kept out of git, so a fresh side copy has none and its
+ *  sign-in and paid-service checks fail where the person's copy passes. Each one the person's copy holds is linked in,
+ *  never copied: there is still one file, theirs, and Hatch never reads it. One git already carries, or one git would
+ *  not ignore (a link that could be committed), is left alone. */
+const SETTINGS_FILE = /^\.env(\.[\w.-]+)?$/;
+function linkSettings(primary, dir) {
+  let names = [];
+  try { names = fs.readdirSync(primary); } catch (e) { return []; }
+  const linked = [];
+  for (const name of names.filter((n) => SETTINGS_FILE.test(n))) {
+    const to = path.join(dir, name);
+    if (fs.existsSync(to)) continue;
+    if (git(['check-ignore', '-q', name], dir, false) === null) continue;   // not ignored here: a link could be committed
+    try { fs.symlinkSync(path.join(primary, name), to); linked.push(name); } catch (e) { /* a lane without it is no worse than before */ }
+  }
+  return linked;
 }
 
 /** Side copies whose run is over but whose last landing did not reach the shared main (the connection
@@ -810,6 +829,7 @@ function installDeps(dir) {
 function openLanes(dir, cur, spec, cfg, session, n) {
   const live = (cur.lanes || []).filter((d) => { const c = active(d); return c && c.run === cur.run && c.lead === dir; });
   cur.lanes = live;
+  for (const d of live) linkSettings(ml.repoRoot(dir), d);    // a lane opened before its settings were linked
   for (let k = live.length + 2; k <= n; k++) {
     const lane = sideCopy(ml.repoRoot(dir), spec);
     try {
@@ -1311,7 +1331,7 @@ module.exports = {
   cohditDir, notesDir, readCfg, saveCfg, level, blob, emit, spoolFile, flush,
   git, gitNet, hasRemote, headSha, fullSha, currentBranch, isPrimary, mainBranch, resetTree, dirtyPaths, fetch, remoteMain, toMain, rebaseOnto, fastForward, baseSha, startBase, keepWork, pushMain, commitLedger, landMain, land, agentModel,
   active, saveActive, isLive, setPointer, clearPointer, newRunId, runStart, stopBefore, abandon,
-  allRecords, itemStatus, lastFailNote, TRIED_AGAIN, branchFor, remoteClaims, candidates, waiting, startItem, claim, releaseClaim, writeNote, writeMeasured, markWords, readNote,
+  linkSettings, allRecords, itemStatus, lastFailNote, TRIED_AGAIN, branchFor, remoteClaims, candidates, waiting, startItem, claim, releaseClaim, writeNote, writeMeasured, markWords, readNote,
   scaffold, ensureRepo, fetchIdea, workDir, sideCopy, laneCount, installDeps, openLanes, laneGroup, homeDir, lanesMax, memGb, GB_PER_LANE, findSideCopy, removeSideCopy, sweepSideCopies, brief, testerBrief, testerPath, baselineFor, expertSections, itemAbout, scanBrief, briefPath, diffPath, consultPath, scanPath, rolePath, writeRole, writeConsult, hatchCmd, refusalClause,
   parseReturn, makerReturn, checkerReturn, advisorReturn, risk, loadLenses, lensesFor, dependencies, coverage, ROLES,
 };

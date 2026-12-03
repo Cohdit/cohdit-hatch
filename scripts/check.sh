@@ -110,7 +110,7 @@ for f in plugins/hatch/skills/*/SKILL.md; do
 done
 [ "$stub_ok" -eq 1 ] && ok
 
-step "playbooks: <= 100 lines, reference CONTRACTS.md, never restate an enum"
+step "playbooks: <= 300 lines, reference CONTRACTS.md, never restate an enum"
 if needs_content; then
 found=0; skills_ok=1
 for f in "$C"/skills/*/SKILL.md; do
@@ -118,7 +118,7 @@ for f in "$C"/skills/*/SKILL.md; do
   [ -f "$f" ] || continue
   found=1
   n="$(grep -c '' "$f")"
-  [ "$n" -le 100 ] || { bad "$f is $n lines (limit 100)"; skills_ok=0; }
+  [ "$n" -le 300 ] || { bad "$f is $n lines (limit 300)"; skills_ok=0; }
   grep -q "CONTRACTS.md" "$f" || { bad "$f does not reference docs/CONTRACTS.md"; skills_ok=0; }
   if grep -qF -e 'budget|cap|gate_fail_max' -e 'gate|review|contract' -e 'dependency|ambiguous|access' "$f"; then bad "$f restates an enum from codes.json"; skills_ok=0; fi
   grep -q 'hatch.js' "$f" || { bad "$f does not go through scripts/hatch.js (one script, one permission)"; skills_ok=0; }

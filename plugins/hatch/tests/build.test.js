@@ -1051,14 +1051,50 @@ test('retry: a set-aside thing goes back on the list and its brief says what sto
   B(h, dir, ['close']);
   const o = B(h, dir, ['open']);
   assert.equal(o.code, 0, o.err);
-  const r = B(h, dir, ['retry']);
+  const waits = B(h, dir, ['retry']);
+  assert.equal(hintOf(waits, 'still_stuck'), 'ITEM-001', 'a question for the person is not tried again until they answer');
+  assert.equal(hintOf(waits, 'retried'), null);
+  const r = B(h, dir, ['retry', 'ITEM-001']);                    // named: the person wants it tried as it is
   assert.equal(r.code, 0, r.err);
   assert.equal(hintOf(r, 'retried'), 'ITEM-001');
   const n = B(h, dir, ['next']);
   assert.equal(hintOf(n, 'item'), 'ITEM-001', 'the set-aside thing is picked again');
   assert.match(fs.readFileSync(hintOf(n, 'brief'), 'utf8'), /Which voice: the letter name or its sound\?/);
-  const again = B(h, dir, ['retry']);
+  const again = B(h, dir, ['retry']); console.error('DBG', JSON.stringify(bdl.allRecords(dir).filter((r) => ['BLOCKED','PICK','TRY_RESULT'].includes(r.c)).map((r) => [r.c, r.i, r.f.reason, r.f.spec])), require('crypto').createHash('sha1').update(fs.readFileSync(path.join(dir, '.cohdit', 'spec.json'), 'utf8')).digest('hex').slice(0, 12));
   assert.equal(hintOf(again, 'hint'), 'nothing_set_aside', 'nothing else is set aside');
+});
+
+test('retry: a thing stopped twice running for the same reason stays aside until the idea changes', () => {
+  const h = home();
+  const dir = agreedIdea(h, 'Stuck', ITEMS.slice(0, 1));
+  const stop = '{"verdict":"blocked","blocked":{"reason":"dependency","text":"It needs ten years of prices, and there are none."},"findings":[]}';
+  const stopOnce = () => { B(h, dir, ['open']); B(h, dir, ['next']); B(h, dir, ['built', 'ITEM-001', '--return', stop]); B(h, dir, ['close']); B(h, dir, ['open']); };
+  stopOnce();
+  assert.equal(hintOf(B(h, dir, ['retry']), 'retried'), 'ITEM-001', 'once: a fresh builder may get past it');
+  B(h, dir, ['close']);
+  stopOnce();
+  const again = B(h, dir, ['retry']);
+  assert.equal(hintOf(again, 'still_stuck'), 'ITEM-001', 'the same wall twice and nothing changed: not a third time');
+  assert.equal(hintOf(again, 'hint'), 'still_stuck');
+  const file = path.join(dir, '.cohdit', 'spec.json');
+  const spec = JSON.parse(fs.readFileSync(file, 'utf8'));
+  spec.items[0].criteria.push('Uses the prices the person adds.');   // the person answered: the idea changed
+  fs.writeFileSync(file, JSON.stringify(spec, null, 1) + '\n');
+  assert.equal(hintOf(B(h, dir, ['retry']), 'retried'), 'ITEM-001');
+});
+
+test('lanes: a side copy links the person\'s own settings files, never copies them, and only ones git ignores', () => {
+  const bd = require('../scripts/lib/build');
+  const primary = H.tmpdir(), lane = H.tmpdir();
+  H.git(['init', '-q'], lane);
+  H.git(['config', 'core.excludesFile', '/dev/null'], lane);    // this computer's own ignore list is not the test's
+  fs.writeFileSync(path.join(lane, '.gitignore'), '.env*.local\n');
+  fs.writeFileSync(path.join(primary, '.env.local'), 'SECRET=1\n');
+  fs.writeFileSync(path.join(primary, '.env'), 'PUBLIC=1\n');
+  fs.writeFileSync(path.join(primary, '.envrc'), 'x\n');
+  assert.deepEqual(bd.linkSettings(primary, lane), ['.env.local'], '.env is not ignored here, so a link could be committed; .envrc is not settings');
+  assert.equal(fs.readlinkSync(path.join(lane, '.env.local')), path.join(primary, '.env.local'));
+  assert.deepEqual(bd.linkSettings(primary, lane), [], 'twice changes nothing');
 });
 
 test('terms: never stop a build, whatever version an idea carries; the plugin no longer asks to agree again', () => {

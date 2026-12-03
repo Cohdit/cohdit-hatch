@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.51 — honest weekly figures; fewer wasted tries; more lanes (2026-12-03)
+
+- The weekly-limit figures were far too high (thousands of percent). Every open Claude window draws its own status
+  line, and an idle one keeps showing an older, lower figure; each jump between them was counted as use. Now only
+  the highest reading in a week counts, the recorder writes a line only when it rises, and builds measured by 0.0.50
+  are ignored. Builds that run at the same time are measured together, so two projects building at once no longer
+  each claim the whole rise.
+- A thing that waits on your answer, or stopped twice the same way, is not picked up again until something changes:
+  you answer or change the idea, or a thing it waits on is finished. Before, one could be tried again every run,
+  only to stop with "same blocker as last time". Naming it ("try the strategy tab again") still tries it as it is.
+- Extra lanes link your app's settings files (`.env.local` and the like) from your own copy, so sign-in and paid
+  services work there too and an idea no longer has to build one thing at a time. Only files git ignores are
+  linked; nothing is copied and Hatch never reads them.
+- When Hatch turns down a builder's report or a tester's test and asks again, the reason is kept in the record.
+
 ## 0.0.50 — builds that keep moving (2026-12-02)
 
 - What opens the most work is built first: a thing many others wait on (signing in, the main list) gets a builder

@@ -5,8 +5,8 @@
  * (lib/limits-install.js) and run by Claude Code every time it draws the status line.
  *
  * Claude Code hands the status line, and only the status line, the account's usage limits. This notes the
- * weekly and 5-hour readings in readings.jsonl beside it (on a change, and every 10 minutes so a quiet week
- * is told from a recorder that was not running), then runs the person's own status line, saved in wrap.json,
+ * weekly and 5-hour readings in readings.jsonl beside it (when the highest reading rises, and every 10 minutes so a
+ * quiet week is told from a recorder that was not running), then runs the person's own status line, saved in wrap.json,
  * with the same input, and prints what it prints. Without one it prints nothing, as before.
  *
  * Self-contained: it requires nothing of the plugin, whose folder changes with every version. Whatever goes
@@ -37,12 +37,27 @@ function note(text) {
   const lastFile = path.join(HERE, 'last.json');
   let last = null;
   try { last = JSON.parse(fs.readFileSync(lastFile, 'utf8')); } catch (e) { /* first reading */ }
-  const same = last && last.week === r.week && last.week_reset === r.week_reset && last.five === r.five && last.five_reset === r.five_reset;
+  const m = merge(last, r);
+  const same = last && last.week === m.week && last.week_reset === m.week_reset && last.five === m.five && last.five_reset === m.five_reset;
   if (same && now - Date.parse(last.ts) < HEARTBEAT_MS) return;
-  fs.appendFileSync(path.join(HERE, 'readings.jsonl'), JSON.stringify(r) + '\n');
+  fs.appendFileSync(path.join(HERE, 'readings.jsonl'), JSON.stringify(m) + '\n');
   const tmp = lastFile + '.' + process.pid;
-  fs.writeFileSync(tmp, JSON.stringify(r));
+  fs.writeFileSync(tmp, JSON.stringify(m));
   fs.renameSync(tmp, lastFile);
+}
+
+/** Every open Claude window draws its own status line with the limits from its own last answer, so a window left idle
+ *  keeps saying an older, lower figure. Within a week the use only goes up: the highest reading is the account's. A
+ *  reading from an earlier week, or lower than the highest, is an idle window's and changes nothing. */
+function merge(last, r) {
+  if (!last) return r;
+  const m = { ts: r.ts };
+  const rw = r.week_reset || 0, lw = last.week_reset || 0;
+  if (rw > lw) { m.week = r.week; m.week_reset = r.week_reset; } else if (rw < lw) { m.week = last.week; m.week_reset = last.week_reset; } else { m.week = Math.max(r.week, last.week); m.week_reset = r.week_reset; }
+  const rf = r.five_reset || 0, lf = last.five_reset || 0;
+  if (typeof r.five !== 'number' && typeof last.five !== 'number') return m;
+  if (typeof r.five !== 'number' || rf < lf) { m.five = last.five; m.five_reset = last.five_reset; } else if (typeof last.five !== 'number' || rf > lf) { m.five = r.five; m.five_reset = r.five_reset; } else { m.five = Math.max(r.five, last.five); m.five_reset = r.five_reset; }
+  return m;
 }
 
 function main() {

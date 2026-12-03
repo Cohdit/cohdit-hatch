@@ -28,12 +28,12 @@ test('a window: what the week moved from the reading before it to the last insid
 test('the rate: percent per unit of work over the builds measured, a range while it is rough, a busy build left out', () => {
   const lim = fresh('../scripts/lib/limits');
   assert.equal(lim.rate({}), null);
-  assert.equal(lim.rate({ a: { work: 4, pct: 0 } }), null, 'one quiet build says nothing yet');
-  const one = lim.rate({ a: { work: 20, pct: 3 } });
+  assert.equal(lim.rate({ a: { work: 4, pct: 0, v: 2 } }), null, 'one quiet build says nothing yet');
+  const one = lim.rate({ a: { work: 20, pct: 3, v: 2 } });
   assert.equal(one.mid, 0.15);
   assert.equal(lim.share(one, 20), '2–4%', 'whole-percent readings: off by a point either way, said as a range while that is wide');
-  assert.equal(lim.share(lim.rate({ a: { work: 20, pct: 6 } }), 20), 'about 6%', 'and as one number once it is not');
-  const many = lim.rate({ a: { work: 20, pct: 6 }, b: { work: 30, pct: 9 }, c: { work: 25, pct: 8 }, d: { work: 25, pct: 7 }, e: { work: 10, pct: 30 } });
+  assert.equal(lim.share(lim.rate({ a: { work: 20, pct: 6, v: 2 } }), 20), 'about 6%', 'and as one number once it is not');
+  const many = lim.rate({ a: { work: 20, pct: 6, v: 2 }, b: { work: 30, pct: 9, v: 2 }, c: { work: 25, pct: 8, v: 2 }, d: { work: 25, pct: 7, v: 2 }, e: { work: 10, pct: 30, v: 2 } });
   assert.equal(many.n, 4, 'the build with other windows busy beside it is left out');
   assert.equal(lim.share(many, 10), 'about 3%');
   assert.equal(lim.share(many, 1), 'about 0.3%');
@@ -113,7 +113,42 @@ test('the person reads it: a build\'s share and each thing\'s, the week in statu
   const st = run('status');
   assert.match(st, /^Weekly Claude limit: 46% used, resets in 5 days\.$/m, 'no rate yet: where the week stands, nothing guessed');
 
-  fs.writeFileSync(path.join(dir, 'samples.json'), JSON.stringify({ a: { work: 20, pct: 6 }, b: { work: 30, pct: 9 }, c: { work: 25, pct: 8 } }));
+  fs.writeFileSync(path.join(dir, 'samples.json'), JSON.stringify({ a: { work: 20, pct: 6, v: 2 }, b: { work: 30, pct: 9, v: 2 }, c: { work: 25, pct: 8, v: 2 } }));
   assert.match(run('status'), /^Weekly Claude limit: 46% used, resets in 5 days; the \d+ things? left take [^\n]+% \([^)]+% a thing so far\)\.$/m);
   assert.match(run('score'), /^That is [^\n]+% of your weekly Claude limit, [^\n]+% a finished thing\.$/m);
+});
+
+test('idle windows: each draws its own status line with an older, lower figure; only the highest reading of the week counts', () => {
+  const lim = fresh('../scripts/lib/limits');
+  // One window answering (51 → 57), two idle ones repeating 49 and 50 the whole time, as a built app's busy night recorded.
+  const rs = [R('2026-11-01T08:55:00Z', 51), R('2026-11-01T09:05:00Z', 49), R('2026-11-01T09:06:00Z', 50), R('2026-11-01T09:10:00Z', 53),
+    R('2026-11-01T09:11:00Z', 49), R('2026-11-01T09:20:00Z', 57), R('2026-11-01T09:21:00Z', 50), R('2026-11-01T09:22:00Z', 49, RESET - 7 * 86400)];
+  assert.deepEqual(lim.usedBetween(rs, '2026-11-01T09:00:00Z', '2026-11-01T09:30:00Z'), { pct: 6, from: 51, to: 57 }, 'not 49 → 57 counted again at every turn');
+  const last = lim.latest(rs, Date.parse('2026-11-01T10:00:00Z'));
+  assert.equal(last.week, 57, 'where the week stands: the highest, not the last line an idle window wrote');
+  assert.equal(last.stale, false);
+});
+
+test('the recorder writes only when the highest reading rises, so idle windows add nothing', () => {
+  const dir = H.tmpdir();
+  fs.copyFileSync(path.join(H.S, 'statusline.js'), path.join(dir, 'statusline.js'));
+  const tap = (week, five, reset = RESET) => spawnSync(process.execPath, [path.join(dir, 'statusline.js')], { input: JSON.stringify({ rate_limits: { seven_day: { used_percentage: week, resets_at: reset }, five_hour: { used_percentage: five, resets_at: reset - 3600 } } }), encoding: 'utf8' });
+  for (const [w, f] of [[51, 9], [49, 8], [50, 8], [51, 9], [57, 48], [49, 8], [56, 47], [57, 48]]) tap(w, f);
+  tap(3, 1, RESET + 7 * 86400);                                    // a new week
+  tap(57, 48);                                                     // an idle window still on the old one
+  const lines = fs.readFileSync(path.join(dir, 'readings.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map((l) => [l.week, l.five]), [[51, 9], [57, 48], [3, 1]]);
+});
+
+test('builds measured from 0.0.50 or beyond a whole week are ignored; builds that overlapped are measured together', () => {
+  const lim = fresh('../scripts/lib/limits');
+  assert.equal(lim.rate({ a: { work: 48, pct: 5779 }, b: { work: 20, pct: 6 } }), null, 'the old samples counted idle windows: none is used');
+  assert.equal(lim.rate({ a: { work: 48, pct: 120, v: 2 } }), null);
+  // Two projects built at once from 09:00 to 10:00; the week went 40 → 50 over both. Alone, each would claim all ten points.
+  const rs = [R('2026-11-01T08:55:00Z', 40), R('2026-11-01T09:30:00Z', 45), R('2026-11-01T10:01:00Z', 50)];
+  const all = { a: { work: 30, pct: 10, from: '2026-11-01T09:00:00Z', at: '2026-11-01T10:00:00Z', v: 2 }, b: { work: 20, pct: 10, from: '2026-11-01T09:10:00Z', at: '2026-11-01T09:50:00Z', v: 2 } };
+  const r = lim.rate(all, rs);
+  assert.equal(r.n, 1);
+  assert.equal(r.mid, 10 / 50, 'ten points over both builds\' work, not twenty');
+  assert.equal(lim.rate(all).mid, 20 / 50, 'without the readings each stands alone');
 });

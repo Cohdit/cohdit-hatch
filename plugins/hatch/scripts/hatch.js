@@ -206,7 +206,7 @@ function cmdLimits(argv) {
   if (sub === 'on') { const r = doc.installLimits(); process.stdout.write(r === 'unreadable' ? 'Claude Code\'s settings file is not readable JSON; nothing was changed.\n' : 'The weekly limit is recorded from now on.\n'); return r === 'unreadable' ? 1 : 0; }
   if (sub === 'off') { const r = doc.removeLimits(); process.stdout.write(r === 'removed' ? 'Stopped recording the weekly limit; your status line is as it was.\n' : 'It was not being recorded.\n'); return 0; }
   if (sub !== 'show') return fail('limits needs on, off or nothing');
-  const rs = lim.readings(), last = lim.latest(rs, Date.now()), r = lim.rate(lim.samples());
+  const rs = lim.readings(), last = lim.latest(rs, Date.now()), r = lim.rate(lim.samples(), lim.readings());
   if (!last) process.stdout.write(doc.limitsInstalled() ? 'No reading yet: it comes with Claude\'s next answer in a window, on a Claude plan.\n' : 'Not recorded. Say "set me up" to add it.\n');
   else process.stdout.write('This week: ' + (last.stale ? '0' : last.week) + '% of your weekly limit used' + (last.week_reset ? ', resets ' + lim.when(last.week_reset, Date.now()) : '') + '.\n');
   if (r) process.stdout.write('Measured over ' + r.n + ' build' + (r.n === 1 ? '' : 's') + ': ' + lim.share(r, 1) + ' of the week for each dollar of work at list prices.\n');
@@ -860,6 +860,35 @@ const AUTO_RETRY = ['budget', 'other', 'dependency'];
 /** A thing set aside because its change clashed with another lane's: nothing is wrong with it, and the other work has landed since. */
 const CLASHED = /conflicts with this one/;
 
+/** Whether something that could unstick `it` has happened since `ts`: the person changed the idea (an answer, an edit),
+ *  or a thing it waits on was finished. */
+function changedSince(dir, it, all, block) {
+  if (block.f.spec) { if (block.f.spec !== specMark(dir)) return true; } else {   // a stop from before 0.0.51: the file's time
+    let mt = 0;
+    try { mt = fs.statSync(sp.specPath(dir)).mtimeMs; } catch (e) { /* no idea file */ }
+    if (mt > Date.parse(block.ts) + 1000) return true;
+  }
+  const deps = new Set(it.depends || []);
+  return all.some((r) => r.c === 'DONE' && deps.has(r.i) && r.ts > block.ts);
+}
+
+/** A mark of the idea as it stands, kept with each stop, so a later answer or edit is told from no change at all. */
+function specMark(dir) {
+  try { return ml.blobId(fs.readFileSync(sp.specPath(dir), 'utf8')).slice(0, 12); } catch (e) { return null; }
+}
+
+/** Still stuck: a thing that waits on the person's decision, or stopped twice running for the same reason, stays aside
+ *  until something changes. A fresh builder would meet the same wall and spend a lane on it (a built app's run picked
+ *  one such thing up seven times, each time to say "same blocker as last time"). */
+function stillStuck(dir, it, all) {
+  const blocks = all.filter((r) => r.c === 'BLOCKED' && r.i === it.id).sort((x, y) => (x.ts < y.ts ? -1 : 1));
+  const last = blocks.pop(), prev = blocks.pop();
+  if (!last) return false;
+  if (changedSince(dir, it, all, last)) return false;
+  if (last.f.reason === 'ambiguous') return true;
+  return !!(prev && prev.f.reason === last.f.reason);
+}
+
 /** "Build all" means all: each thing set aside for a reason a fresh attempt may get past goes back on the list, with
  *  what stopped it. A question for the person, a refusal or a disputed test stays set aside. Returns the ids. */
 function retryAll(dir, cur, spec, lvl) {
@@ -867,7 +896,7 @@ function retryAll(dir, cur, spec, lvl) {
   for (const it of spec.items) {
     if (st.get(it.id) !== 'blocked') continue;
     const last = all.filter((r) => r.c === 'BLOCKED' && r.i === it.id).sort((x, y) => (x.ts < y.ts ? -1 : 1)).pop();
-    if (!last || !AUTO_RETRY.includes(last.f.reason)) continue;
+    if (!last || !AUTO_RETRY.includes(last.f.reason) || stillStuck(dir, it, all)) continue;
     const why = (last.f.blob && ml.readBlob(sp.cohditDir(dir), last.f.blob, dir)) || 'it was set aside';
     if (/^test:/i.test(String(why).replace(/^[^:]*:\s*/, ''))) continue;
     bd.emit(dir, cur.run, [['TRY_RESULT', { result: 'fail', blob: bd.blob(dir, bd.TRIED_AGAIN + String(why).trim().slice(0, 1500)) }, it.id]]);
@@ -889,7 +918,7 @@ function typicalCost(dir, spec) {
 /** On a Claude plan with builds measured: what the things left take of the weekly limit, against what is left of it.
  *  Null without a measure, and the dollar line is said instead. */
 function weekLine(each, n) {
-  const r = lim.rate(lim.samples()), last = lim.latest(lim.readings(), Date.now());
+  const r = lim.rate(lim.samples(), lim.readings()), last = lim.latest(lim.readings(), Date.now());
   if (!r || !last || each === null) return null;
   const left = last.stale ? 100 : Math.max(0, 100 - last.week);
   const total = lim.share(r, each * n);
@@ -968,7 +997,10 @@ function setAside(dir, cur, item, lvl, recs) {
 
 function blocked(dir, cur, item, lvl, reason, text, lead) {
   try { bd.noteSetAside(dir, sp.load(dir), item, reason, text); } catch (e) { /* a lesson never stops a run */ }
-  setAside(dir, cur, item, lvl, (lead || []).concat([['BLOCKED', { reason, blob: bd.blob(dir, text) }, item]]));
+  const f = { reason, blob: bd.blob(dir, text) };
+  const mark = specMark(dir);
+  if (mark) f.spec = mark;
+  setAside(dir, cur, item, lvl, (lead || []).concat([['BLOCKED', f, item]]));
   hint('next', 'next');
   return 0;
 }
@@ -1193,7 +1225,7 @@ function badTest(dir, cur, spec, cfg, item, lvl, why, lead) {
   bd.resetTree(dir);
   if (o.tcontract < 2) {
     bd.saveActive(dir, cur);
-    bd.emit(dir, cur.run, lead.concat([['ROUND', { cause: 'contract' }, item]]));
+    bd.emit(dir, cur.run, lead.concat([['ROUND', { cause: 'contract', of: 'tester', blob: bd.blob(dir, String(why).slice(0, 1500)) }, item]]));
     process.stderr.write('hatch: ' + why + '\n');
     hint('hint', 'reask');
     return 64;
@@ -1321,7 +1353,7 @@ function badReport(dir, cur, item, lvl, e) {
   process.stderr.write('hatch: ' + e.message + '\n');
   if (o.contract < 2) {
     bd.saveActive(dir, cur);
-    bd.emit(dir, cur.run, [['ROUND', { cause: 'contract' }, item]]);
+    bd.emit(dir, cur.run, [['ROUND', { cause: 'contract', of: 'report', blob: bd.blob(dir, String(e.message).slice(0, 1500)) }, item]]);
     hint('hint', 'reask');
     return 64;
   }
@@ -1788,9 +1820,15 @@ function cmdBuild(argv) {
       const spec = sp.load(dir);
       const st = bd.itemStatus(dir, spec);
       const named = words(rest, VALUED);
-      const ids = (named.length ? named : spec.items.map((i) => i.id)).filter((id) => st.get(id) === 'blocked');
-      if (!ids.length) { hint('hint', 'nothing_set_aside'); hint('next', 'next'); return 0; }
       const all = bd.allRecords(dir);
+      let ids = (named.length ? named : spec.items.map((i) => i.id)).filter((id) => st.get(id) === 'blocked');
+      let stuck = [];
+      if (!named.length) {                                       // "try them all again": not the ones nothing has changed for
+        stuck = ids.filter((id) => stillStuck(dir, spec.items.find((i) => i.id === id), all));
+        if (stuck.length) hint('still_stuck', stuck.join(','));
+        ids = ids.filter((id) => !stuck.includes(id));
+      }
+      if (!ids.length) { hint('hint', stuck.length ? 'still_stuck' : 'nothing_set_aside'); hint('next', 'next'); return 0; }
       for (const id of ids) {
         const last = all.filter((r) => r.c === 'BLOCKED' && r.i === id).sort((x, y) => (x.ts < y.ts ? -1 : 1)).pop();
         const why = (last && last.f && last.f.blob && ml.readBlob(sp.cohditDir(dir), last.f.blob, dir)) || 'it was set aside';
