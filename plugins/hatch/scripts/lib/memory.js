@@ -64,6 +64,28 @@ function users() {
   return [...groups.values()].filter((g) => g.gb >= 0.3).sort((a, b) => b.gb - a.gb);
 }
 
+/** Is this command line an app's development or production server itself: the framework's program run with dev or
+ *  start (`node …/.bin/next dev -p 3001`, `next dev`, `vite`), judged by the program and its arguments, never by words
+ *  anywhere in it. A builder's own shell command in "llord-next-gen … > /dev/null" was once taken for a server. */
+function isAppServer(cmd) {
+  const a = String(cmd || '').trim().split(/\s+/);
+  const base = (s) => String(s || '').split('/').pop();
+  let i = 0;
+  if (base(a[0]) === 'node' || base(a[0]) === 'bun') i = 1;                // node <script> …
+  const prog = a[i] || '';
+  const isNext = base(prog) === 'next' || /\/next\/dist\/bin\/next$/.test(prog);
+  if (isNext) return a[i + 1] === 'dev' || a[i + 1] === 'start';
+  if (base(prog) === 'vite' || /\/vite\/bin\/vite\.js$/.test(prog)) return !['build', 'preview', 'optimize'].includes(a[i + 1]);
+  return false;
+}
+
+/** The ports a process or its children listen on, from the system, never guessed from its command line. */
+function listening(pids) {
+  if (!pids.length || process.platform === 'win32') return [];
+  const out = sh('lsof', ['-a', '-p', pids.join(','), '-iTCP', '-sTCP:LISTEN', '-P', '-n', '-Fn']);
+  return [...new Set(out.split('\n').filter((l) => l.startsWith('n')).map((l) => Number((/:(\d+)$/.exec(l) || [])[1])).filter(Boolean))].sort((x, y) => x - y);
+}
+
 /** Seconds from ps's elapsed time ("[[DD-]HH:]MM:SS"). */
 function secs(etime) {
   const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(String(etime).trim());
@@ -85,14 +107,14 @@ function servers() {
   const kids = (pid) => rows.filter((r) => r.ppid === pid);
   const out = [];
   for (const r of rows) {
-    if (!/\bnext(\.js)?\b.*\b(dev|start)\b|\bvite\b(?!.*\bbuild\b)/.test(r.cmd) || /next-server|\bnpm\b|\bnpx\b/.test(r.cmd)) continue;
+    if (!isAppServer(r.cmd)) continue;
     const tree = [r].concat(kids(r.pid)).concat(kids(r.pid).flatMap((k) => kids(k.pid)));
     const parent = rows.find((x) => x.pid === r.ppid && /\bnpm\b|\bnpx\b/.test(x.cmd));
     if (parent) tree.push(parent);
     let dir = null;
     const l = sh('lsof', ['-a', '-p', String(r.pid), '-d', 'cwd', '-Fn']).split('\n').find((x) => x.startsWith('n'));
     if (l) dir = l.slice(1);
-    const port = Number((/(?:-p|--port)[\s=](\d+)/.exec(r.cmd) || [])[1]) || null;
+    const port = listening(tree.map((x) => x.pid))[0] || null;           // where it really answers, if anywhere
     out.push({ pids: tree.map((x) => x.pid), project: dir ? require('path').basename(dir) : 'an app', dir, port, days: r.age / 86400, gb: tree.reduce((s, x) => s + heldKb(x.pid, x.kb), 0) / 2 ** 20 });
   }
   return out.sort((a, b) => b.days - a.days);
@@ -158,4 +180,4 @@ function statusNote(r) {
   return r.level === 'low' ? '⚠ Memory nearly full: ask Hatch "how\'s my memory"' : 'Memory tight: Hatch builds one at a time';
 }
 
-module.exports = { reading, users, servers, stopOld, secs, report, statusNote, why };
+module.exports = { reading, users, servers, stopOld, secs, isAppServer, listening, report, statusNote, why };

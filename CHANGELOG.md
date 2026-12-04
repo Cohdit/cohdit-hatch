@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.57 — the commit check tests the right app (2026-12-04)
+
+- The check of the development server before a commit could test the wrong app: looking for a server already open
+  for the project, it took the builder's own shell command (which named the project folder and "/dev/null") for one,
+  assumed port 3000, and checked whatever answered there. Builds stopped on things that were fine. A server now
+  counts only when it is the framework's own development server for that very folder, on the port it really listens
+  on; otherwise the check starts its own.
+- "How's my memory?" lists app servers the same way, with the ports they really use.
+
 ## 0.0.56 — app servers left running, found and named (2026-12-04)
 
 - "How's my memory?" now lists every app server still running on the computer, whoever started it, with its project,

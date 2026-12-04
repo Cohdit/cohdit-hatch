@@ -136,22 +136,16 @@ function openDevPort(dir) {
     const t = require('./try').current(dir);
     if (t && t.port && require('./try').appAlive(t)) return t.port;
   } catch (e) { /* no try */ }
-  if (process.platform === 'win32') return null;
-  const want = fs.realpathSync(dir);
-  const ps = spawnSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', timeout: 5000 });
-  for (const line of String(ps.stdout || '').split('\n')) {
-    const m = /^\s*(\d+)\s+(.*)$/.exec(line);
-    if (!m || !/\bnext(\.js)?\b.*\bdev\b/.test(m[2])) continue;
-    let cwd = null;
-    try { cwd = fs.readlinkSync('/proc/' + m[1] + '/cwd'); } catch (e) {
-      const l = spawnSync('lsof', ['-a', '-p', m[1], '-d', 'cwd', '-Fn'], { encoding: 'utf8', timeout: 5000 });
-      const n = String(l.stdout || '').split('\n').find((x) => x.startsWith('n'));
-      cwd = n ? n.slice(1) : null;
-    }
-    if (!cwd) continue;
-    try { if (fs.realpathSync(cwd) !== want) continue; } catch (e) { continue; }
-    const p = /(?:-p|--port)[\s=](\d+)/.exec(m[2]);
-    return p ? Number(p[1]) : 3000;
+  // A development server someone else left running here: only the framework's own dev server for this very folder,
+  // on the port it really listens on. Anything else (a shell command naming the folder, another app on 3000) is not it.
+  const mem = require('./memory');
+  let want;
+  try { want = fs.realpathSync(dir); } catch (e) { return null; }
+  for (const s of mem.servers()) {
+    if (!s.dir || !s.port) continue;
+    let d;
+    try { d = fs.realpathSync(s.dir); } catch (e) { continue; }
+    if (d === want && s.pids.length && /\bdev\b/.test(String(require('child_process').spawnSync('ps', ['-o', 'command=', '-p', String(s.pids[0])], { encoding: 'utf8' }).stdout || ''))) return s.port;
   }
   return null;
 }

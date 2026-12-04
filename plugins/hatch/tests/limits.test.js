@@ -188,3 +188,16 @@ test('app servers left running: named by project, port and age, and stopped only
   assert.doesNotMatch(said, /shop/, 'one started today is in use');
   assert.deepEqual(memory.stopOld(srv).map((s) => s.project), ['cohdit-assure']);
 });
+
+test('an app server is the framework\'s own program run with dev or start: a command that only names the folder is not one', () => {
+  const memory = fresh('../scripts/lib/memory');
+  assert.equal(memory.isAppServer('/bin/zsh -c cd /Users/p/git-clones/llord-next-gen && npm run build > /dev/null 2>&1'), false, 'once taken for a dev server, which sent the check to another app on port 3000');
+  assert.equal(memory.isAppServer('node /p/app/node_modules/.bin/next dev -p 3001'), true);
+  assert.equal(memory.isAppServer('next dev'), true);
+  assert.equal(memory.isAppServer('node /p/app/node_modules/next/dist/bin/next start -p 3100'), true);
+  assert.equal(memory.isAppServer('next-server (v15.5.4)'), false, 'the framework\'s worker is part of its server, not another one');
+  assert.equal(memory.isAppServer('npm exec next dev -p 3001'), false, 'the launcher, not the server');
+  assert.equal(memory.isAppServer('node /p/app/node_modules/vite/bin/vite.js'), true);
+  assert.equal(memory.isAppServer('vite build'), false);
+  assert.deepEqual(memory.listening([]), [], 'no process, no port: never a guessed 3000');
+});
