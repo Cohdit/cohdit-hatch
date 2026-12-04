@@ -64,16 +64,75 @@ function users() {
   return [...groups.values()].filter((g) => g.gb >= 0.3).sort((a, b) => b.gb - a.gb);
 }
 
+/** Seconds from ps's elapsed time ("[[DD-]HH:]MM:SS"). */
+function secs(etime) {
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(String(etime).trim());
+  return m ? (Number(m[1] || 0) * 86400 + Number(m[2] || 0) * 3600 + Number(m[3]) * 60 + Number(m[4])) : 0;
+}
+
+/**
+ * Every app server running on this computer, whoever started it: [{pids, project, dir, port, days, gb}], oldest first.
+ * A development server left behind by a window that closed keeps running and holding memory unseen: two of them held
+ * about 900 MB for two weeks. Hatch names them; it stops one only when the person says so (stopOld).
+ */
+function servers() {
+  if (process.platform === 'win32') return [];
+  const rows = [];
+  for (const line of sh('ps', ['-axo', 'pid=,ppid=,etime=,rss=,command=']).split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), age: secs(m[3]), kb: Number(m[4]), cmd: m[5] });
+  }
+  const kids = (pid) => rows.filter((r) => r.ppid === pid);
+  const out = [];
+  for (const r of rows) {
+    if (!/\bnext(\.js)?\b.*\b(dev|start)\b|\bvite\b(?!.*\bbuild\b)/.test(r.cmd) || /next-server|\bnpm\b|\bnpx\b/.test(r.cmd)) continue;
+    const tree = [r].concat(kids(r.pid)).concat(kids(r.pid).flatMap((k) => kids(k.pid)));
+    const parent = rows.find((x) => x.pid === r.ppid && /\bnpm\b|\bnpx\b/.test(x.cmd));
+    if (parent) tree.push(parent);
+    let dir = null;
+    const l = sh('lsof', ['-a', '-p', String(r.pid), '-d', 'cwd', '-Fn']).split('\n').find((x) => x.startsWith('n'));
+    if (l) dir = l.slice(1);
+    const port = Number((/(?:-p|--port)[\s=](\d+)/.exec(r.cmd) || [])[1]) || null;
+    out.push({ pids: tree.map((x) => x.pid), project: dir ? require('path').basename(dir) : 'an app', dir, port, days: r.age / 86400, gb: tree.reduce((s, x) => s + heldKb(x.pid, x.kb), 0) / 2 ** 20 });
+  }
+  return out.sort((a, b) => b.days - a.days);
+}
+
+/** All the memory a process holds, in KB: on this system's own measure (footprint) it counts what was pushed out to
+ *  disk or compressed, which resident size leaves out; a development server two weeks old showed 400 MB resident and
+ *  held 6 GB. Resident size where that measure is missing. */
+function heldKb(pid, rssKb) {
+  if (process.platform === 'darwin') {
+    const m = /phys_footprint:\s*([\d.]+)\s*(KB|MB|GB)/.exec(sh('footprint', [String(pid)]));
+    if (m) return Number(m[1]) * (m[2] === 'GB' ? 2 ** 20 : m[2] === 'MB' ? 1024 : 1);
+  }
+  return rssKb;
+}
+
+/** Stop the app servers running longer than a day (on the person's word). Returns what was stopped. */
+function stopOld(list) {
+  const old = (list || servers()).filter((s) => s.days >= 1);
+  for (const s of old) for (const pid of s.pids) { try { process.kill(pid, 'SIGTERM'); } catch (e) { /* gone */ } }
+  return old;
+}
+
+const age = (d) => (d >= 2 ? Math.floor(d) + ' days' : d >= 1 ? 'a day' : Math.max(1, Math.round(d * 24)) + ' hours');
+
 const gb = (n) => (n >= 10 ? Math.round(n) : Math.round(n * 10) / 10) + ' GB';
 
 /** The plain answer to "how's my memory?": where it stands, what uses it, what to do. */
-function report(r, us) {
+function report(r, us, srv) {
   const head = r.level === 'ok' ? 'Memory is fine: about ' + r.freePct + '% of ' + r.totalGb + ' GB free.'
     : r.level === 'tight' ? 'Memory is getting tight on this computer (' + why(r) + '). Builds go one thing at a time until it eases.'
       : 'This computer is nearly out of memory (' + why(r) + '). Close something now, or the computer will start asking you to quit apps.';
   const out = [head];
   if (us.length) out.push('Using the most: ' + us.slice(0, 4).map((g) => g.what + (g.n > 1 ? ' (' + g.n + ')' : '') + ' ' + gb(g.gb)).join(', ') + '.');
-  if (r.level !== 'ok') out.push(advice(us));
+  const old = (srv || []).filter((s) => s.days >= 1);
+  if (old.length) {
+    out.push('App servers still running: ' + old.map((s) => s.project + (s.port ? ' on port ' + s.port : '') + ' (' + age(s.days) + ', ' + gb(s.gb) + ')').join(', ') + '. '
+      + 'Say "stop the old app servers" to stop the ones running more than a day; "let me try it" starts a project\'s again when you want it.');
+  }
+  if (r.level !== 'ok') out.push(old.length ? 'Then close the Claude windows you are not using.' : advice(us));
   return out.join('\n');
 }
 
@@ -96,7 +155,7 @@ function advice(us) {
 /** The short warning for the status line, or '' when memory is fine. */
 function statusNote(r) {
   if (r.level === 'ok') return '';
-  return r.level === 'low' ? 'Memory nearly full: close windows you are not using' : 'Memory tight: Hatch builds one at a time';
+  return r.level === 'low' ? '⚠ Memory nearly full: ask Hatch "how\'s my memory"' : 'Memory tight: Hatch builds one at a time';
 }
 
-module.exports = { reading, users, report, statusNote, why };
+module.exports = { reading, users, servers, stopOld, secs, report, statusNote, why };

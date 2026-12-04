@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.56 — app servers left running, found and named (2026-12-04)
+
+- "How's my memory?" now lists every app server still running on the computer, whoever started it, with its project,
+  port, how long it has run and the memory it really holds. That counts what was pushed out to disk: a development
+  server two weeks old showed 400 MB and held 6 GB, and three forgotten ones held 12.5 GB of a 16 GB computer.
+- Say "stop the old app servers" to stop the ones running more than a day. Hatch never stops one you did not ask it to.
+- The status-line warning now says what to ask: "⚠ Memory nearly full: ask Hatch "how's my memory"".
+
 ## 0.0.55 — Hatch watches this computer's memory (2026-12-03)
 
 - Your status line now warns you, in a few words, when the computer is running short of memory ("Memory tight:

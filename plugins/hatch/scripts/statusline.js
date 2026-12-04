@@ -67,7 +67,7 @@ const MEMORY_EVERY_MS = 30000;
 function memoryNote() {
   if (process.env.COHDIT_MEM) {                                  // tests: a reading stands in for the computer's
     const lv = (JSON.parse(process.env.COHDIT_MEM) || {}).level;
-    return lv === 'low' ? '⚠ Memory nearly full: close windows you are not using' : lv === 'tight' ? 'Memory tight: Hatch builds one at a time' : '';
+    return lv === 'low' ? '⚠ Memory nearly full: ask Hatch "how\'s my memory"' : lv === 'tight' ? 'Memory tight: Hatch builds one at a time' : '';
   }
   if (process.platform !== 'darwin' && process.platform !== 'linux') return '';
   const cache = path.join(HERE, 'memory.json');
@@ -89,7 +89,7 @@ function memoryNote() {
   }
   const low = pressure >= 4 || (swap >= 90 && pressure > 1) || free < 10;
   const tight = !low && (pressure === 2 || swap >= 90 || free < 20);
-  const note = low ? '⚠ Memory nearly full: close windows you are not using' : tight ? 'Memory tight: Hatch builds one at a time' : '';
+  const note = low ? '⚠ Memory nearly full: ask Hatch "how\'s my memory"' : tight ? 'Memory tight: Hatch builds one at a time' : '';
   try { fs.writeFileSync(cache, JSON.stringify({ at: Date.now(), note })); } catch (e) { /* next time */ }
   return note;
 }

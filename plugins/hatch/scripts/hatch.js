@@ -15,7 +15,8 @@
  *   hatch.js idea new <name> [--dir d]  start an idea: folder, draft, registry; begins the dream run
  *   hatch.js idea set [--dir d] --json <patch|->
  *   hatch.js limits [on|off]             how much of the weekly Claude limit the builds take; on/off puts the recorder in
- *   hatch.js memory                     how close this computer is to running out of memory, what uses it, what to close
+ *   hatch.js memory [stop-old]           how close this computer is to running out of memory, what uses it (app servers by
+ *                                        project and age), what to close; stop-old stops app servers running over a day
  *                                       front of the status line, or takes it out (setup puts it there)
  *   hatch.js idea change [--dir d] --json <patch|->   (agreed idea: add, edit, remove, decisions, out, open_questions, look_from)
  *   hatch.js idea reopen [--dir d]                    (agreed idea: back to the interview, agree again)
@@ -3050,7 +3051,15 @@ function dispatch(argv) {
     case 'remember': return cmdRemember(argv.slice(1));
     case 'models': return cmdModels(argv.slice(1));
     case 'allow': return cmdAllow();
-    case 'memory': process.stdout.write(mem.report(mem.reading(), mem.users()) + '\n'); return 0;
+    case 'memory': {                                            // "how's my memory"; "stop the old app servers" on the person's word
+      if (argv[1] === 'stop-old') {
+        const gone = mem.stopOld();
+        process.stdout.write(gone.length ? 'Stopped ' + gone.length + ' app server' + (gone.length === 1 ? '' : 's') + ' running more than a day: ' + gone.map((s) => s.project + (s.port ? ' on port ' + s.port : '')).join(', ') + '. That gives back about ' + (Math.round(gone.reduce((n, s) => n + s.gb, 0) * 10) / 10) + ' GB.\n' : 'No app server has been running more than a day.\n');
+        return 0;
+      }
+      process.stdout.write(mem.report(mem.reading(), mem.users(), mem.servers()) + '\n');
+      return 0;
+    }
     case 'limits': return cmdLimits(argv.slice(1));
     default:
       process.stderr.write(USAGE);

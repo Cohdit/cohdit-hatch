@@ -174,5 +174,17 @@ test('memory: the level from the system\'s pressure and a full overflow, in plai
   const tap = (level) => spawnSync(process.execPath, [path.join(dir, 'statusline.js')], { input: '{}', encoding: 'utf8', env: Object.assign({}, process.env, { COHDIT_MEM: JSON.stringify({ level }) }) }).stdout;
   assert.equal(tap('ok'), 'mine', 'their line as it was while memory is fine');
   assert.equal(tap('tight'), 'mine  ·  Memory tight: Hatch builds one at a time');
-  assert.equal(tap('low'), 'mine  ·  ⚠ Memory nearly full: close windows you are not using');
+  assert.equal(tap('low'), 'mine  ·  ⚠ Memory nearly full: ask Hatch "how\'s my memory"');
+});
+
+test('app servers left running: named by project, port and age, and stopped only when asked', () => {
+  const memory = fresh('../scripts/lib/memory');
+  assert.equal(memory.secs('14-09:51:20'), 14 * 86400 + 9 * 3600 + 51 * 60 + 20);
+  assert.equal(memory.secs('05:03'), 303);
+  const r = { totalGb: 16, freePct: 30, swapPct: 91, pressure: 'warning', level: 'low' };
+  const srv = [{ pids: [], project: 'cohdit-assure', port: 3001, days: 14.4, gb: 6.01 }, { pids: [], project: 'shop', port: 3002, days: 0.2, gb: 0.5 }];
+  const said = memory.report(r, [], srv);
+  assert.match(said, /App servers still running: cohdit-assure on port 3001 \(14 days, 6 GB\)\. Say "stop the old app servers"/);
+  assert.doesNotMatch(said, /shop/, 'one started today is in use');
+  assert.deepEqual(memory.stopOld(srv).map((s) => s.project), ['cohdit-assure']);
 });
