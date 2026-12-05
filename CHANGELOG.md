@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.58 — only idle app servers are stopped (2026-12-05)
+
+- Hatch now tells an idle app server from one in use, instead of going by age. In use: a browser tab or anything
+  else is connected to it, its project changed in the last two hours, your try is open, or it started in the last two
+  hours. Only one with none of those is idle.
+- "How's my memory?" lists idle servers and, apart, the ones in use with why. Say "stop the idle app servers" to stop
+  the idle ones; one in use is never stopped.
+- When memory is short, Hatch stops idle app servers on its own at the start of a build or a try, and when it
+  throttles a build, and says which in one line.
+
 ## 0.0.57 — the commit check tests the right app (2026-12-04)
 
 - The check of the development server before a commit could test the wrong app: looking for a server already open

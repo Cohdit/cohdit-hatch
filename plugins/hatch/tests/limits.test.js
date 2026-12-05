@@ -177,16 +177,46 @@ test('memory: the level from the system\'s pressure and a full overflow, in plai
   assert.equal(tap('low'), 'mine  ·  ⚠ Memory nearly full: ask Hatch "how\'s my memory"');
 });
 
-test('app servers left running: named by project, port and age, and stopped only when asked', () => {
+test('app servers: idle only with nothing connected, no change to the project for hours, no open try; only idle ones are stopped', () => {
   const memory = fresh('../scripts/lib/memory');
   assert.equal(memory.secs('14-09:51:20'), 14 * 86400 + 9 * 3600 + 51 * 60 + 20);
-  assert.equal(memory.secs('05:03'), 303);
+  const base = { pids: [], dir: '/p', port: 3001, days: 14, gb: 6, clients: 0, changedH: 50, tryOpen: false };
+  assert.equal(memory.inUse(base), null, 'two weeks old, nothing connected, untouched: idle');
+  assert.match(memory.inUse(Object.assign({}, base, { clients: 1 })), /browser tab or client is connected/, 'old, but a tab is open on it');
+  assert.match(memory.inUse(Object.assign({}, base, { changedH: 0.5 })), /changed in the last hour/, 'old, but the person is working on it');
+  assert.match(memory.inUse(Object.assign({}, base, { tryOpen: true })), /try is open/);
+  assert.match(memory.inUse(Object.assign({}, base, { days: 0.02 })), /started in the last hour/, 'too new to call idle');
   const r = { totalGb: 16, freePct: 30, swapPct: 91, pressure: 'warning', level: 'low' };
-  const srv = [{ pids: [], project: 'cohdit-assure', port: 3001, days: 14.4, gb: 6.01 }, { pids: [], project: 'shop', port: 3002, days: 0.2, gb: 0.5 }];
+  const srv = [Object.assign({}, base, { project: 'cohdit-assure' }), Object.assign({}, base, { project: 'shop', port: 3002, clients: 2 })];
   const said = memory.report(r, [], srv);
-  assert.match(said, /App servers still running: cohdit-assure on port 3001 \(14 days, 6 GB\)\. Say "stop the old app servers"/);
-  assert.doesNotMatch(said, /shop/, 'one started today is in use');
-  assert.deepEqual(memory.stopOld(srv).map((s) => s.project), ['cohdit-assure']);
+  assert.match(said, /Idle app servers \(nothing connected, no change for hours\): cohdit-assure on port 3001 \(14 days, 6 GB\)\. Say "stop the idle app servers"/);
+  assert.match(said, /In use, left alone: shop on port 3002 \(14 days, 6 GB\): a browser tab or client is connected\./);
+  assert.deepEqual(memory.stopIdle(srv).map((x) => x.project), ['cohdit-assure'], 'the one in use is never stopped');
+  const dir = H.tmpdir();
+  fs.mkdirSync(path.join(dir, 'app'));
+  fs.writeFileSync(path.join(dir, 'app', 'page.tsx'), 'x');
+  const old = new Date(Date.now() - 5 * 3600000);
+  fs.utimesSync(path.join(dir, 'app', 'page.tsx'), old, old);
+  fs.mkdirSync(path.join(dir, 'node_modules'));
+  fs.writeFileSync(path.join(dir, 'node_modules', 'fresh.js'), 'x');
+  assert.ok(Math.abs(memory.hoursSinceChange(dir) - 5) < 0.1, 'packages and build output are not the person\'s work');
+});
+
+test('a client connected to a server is seen, from the system, and gone once it disconnects', { skip: process.platform === 'win32' }, async () => {
+  const memory = fresh('../scripts/lib/memory');
+  const net = require('net');
+  const child = require('child_process').spawn(process.execPath, ['-e', "require('http').createServer((q, s) => s.end('ok')).listen(0, '127.0.0.1', function () { console.log(this.address().port); });"], { stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    const port = await new Promise((res) => child.stdout.once('data', (d) => res(Number(String(d).trim()))));
+    assert.equal(memory.clients([child.pid], port), 0);
+    const sock = net.connect(port, '127.0.0.1');
+    await new Promise((res) => sock.once('connect', res));
+    await new Promise((res) => setTimeout(res, 200));
+    assert.equal(memory.clients([child.pid], port), 1, 'an open tab keeps a connection like this one');
+    sock.destroy();
+    await new Promise((res) => setTimeout(res, 300));
+    assert.equal(memory.clients([child.pid], port), 0);
+  } finally { child.kill(); }
 });
 
 test('an app server is the framework\'s own program run with dev or start: a command that only names the folder is not one', () => {

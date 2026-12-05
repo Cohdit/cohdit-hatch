@@ -115,7 +115,9 @@ function servers() {
     const l = sh('lsof', ['-a', '-p', String(r.pid), '-d', 'cwd', '-Fn']).split('\n').find((x) => x.startsWith('n'));
     if (l) dir = l.slice(1);
     const port = listening(tree.map((x) => x.pid))[0] || null;           // where it really answers, if anywhere
-    out.push({ pids: tree.map((x) => x.pid), project: dir ? require('path').basename(dir) : 'an app', dir, port, days: r.age / 86400, gb: tree.reduce((s, x) => s + heldKb(x.pid, x.kb), 0) / 2 ** 20 });
+    const pids = tree.map((x) => x.pid);
+    out.push({ pids, project: dir ? require('path').basename(dir) : 'an app', dir, port, days: r.age / 86400, gb: tree.reduce((s, x) => s + heldKb(x.pid, x.kb), 0) / 2 ** 20,
+      clients: port ? clients(pids, port) : 0, changedH: dir ? hoursSinceChange(dir) : Infinity, tryOpen: dir ? tryOpen(dir) : false });
   }
   return out.sort((a, b) => b.days - a.days);
 }
@@ -131,11 +133,68 @@ function heldKb(pid, rssKb) {
   return rssKb;
 }
 
-/** Stop the app servers running longer than a day (on the person's word). Returns what was stopped. */
-function stopOld(list) {
-  const old = (list || servers()).filter((s) => s.days >= 1);
-  for (const s of old) for (const pid of s.pids) { try { process.kill(pid, 'SIGTERM'); } catch (e) { /* gone */ } }
-  return old;
+/** How many clients are connected to the server right now: an open browser tab keeps a live connection to a
+ *  development server, so a tab left open counts as in use. */
+function clients(pids, port) {
+  const out = sh('lsof', ['-a', '-p', pids.join(','), '-iTCP', '-sTCP:ESTABLISHED', '-P', '-n', '-Fn']);
+  return out.split('\n').filter((l) => new RegExp('^n[^>]*:' + port + '->').test(l)).length;
+}
+
+/** Hours since anything in the project's own files changed (not its packages, build output or git), so a server the
+ *  person is working on is never taken for idle. Infinity when nothing could be read. */
+const SKIP = new Set(['node_modules', '.next', '.git', '.cohdit', 'dist', 'build', 'coverage', 'test-results', 'playwright-report', '.turbo', '.vercel']);
+function hoursSinceChange(dir) {
+  let newest = 0, seen = 0;
+  const walk = (d, depth) => {
+    let list = [];
+    try { list = fs.readdirSync(d, { withFileTypes: true }); } catch (e) { return; }
+    for (const e of list) {
+      if (seen > 6000) return;
+      if (SKIP.has(e.name)) continue;
+      const p = require('path').join(d, e.name);
+      if (e.isDirectory()) { if (depth < 5) walk(p, depth + 1); continue; }
+      seen += 1;
+      try { const m = fs.statSync(p).mtimeMs; if (m > newest) newest = m; } catch (x) { /* gone */ }
+    }
+  };
+  walk(dir, 0);
+  return newest ? (Date.now() - newest) / 3600000 : Infinity;
+}
+
+/** Is a try of this project open in Hatch right now? */
+function tryOpen(dir) {
+  try {
+    const tr = require('./try');
+    const t = tr.current(dir);
+    return !!(t && t.pid && tr.appAlive(t) && !tr.isStale(t));
+  } catch (e) { return false; }
+}
+
+const RECENT_H = 2;
+/** Why a server is in use, in a few words, or null when it is idle: no client connected, no change to its project for
+ *  two hours, no open try, and running for more than two hours. Only an idle server is ever stopped. */
+function inUse(s) {
+  if (s.clients > 0) return 'a browser tab or client is connected';
+  if (s.tryOpen) return 'your try is open';
+  if (s.changedH < RECENT_H) return 'its project changed ' + (s.changedH < 1 ? 'in the last hour' : 'in the last ' + RECENT_H + ' hours');
+  if (s.days * 24 < RECENT_H) return 'it started ' + (s.days * 24 < 1 ? 'in the last hour' : 'recently');
+  return null;
+}
+
+/** Stop the idle app servers (on the person's word, or by Hatch when memory is short). Returns what was stopped. */
+function stopIdle(list) {
+  const idle = (list || servers()).filter((s) => !inUse(s));
+  for (const s of idle) for (const pid of s.pids) { try { process.kill(pid, 'SIGTERM'); } catch (e) { /* gone */ } }
+  return idle;
+}
+
+/** When memory is short, give it back from idle app servers before anything else. Returns the line to say, or ''. */
+function freeIfShort() {
+  const r = reading();
+  if (r.level === 'ok') return '';
+  const gone = stopIdle();
+  if (!gone.length) return '';
+  return 'Memory was short, so I stopped ' + gone.length + ' idle app server' + (gone.length === 1 ? '' : 's') + ' (' + gone.map((s) => s.project + (s.port ? ' on port ' + s.port : '')).join(', ') + '), giving back about ' + gb(gone.reduce((n, s) => n + s.gb, 0)) + '. Nothing was connected to them and their projects had not changed for hours.';
 }
 
 const age = (d) => (d >= 2 ? Math.floor(d) + ' days' : d >= 1 ? 'a day' : Math.max(1, Math.round(d * 24)) + ' hours');
@@ -149,12 +208,14 @@ function report(r, us, srv) {
       : 'This computer is nearly out of memory (' + why(r) + '). Close something now, or the computer will start asking you to quit apps.';
   const out = [head];
   if (us.length) out.push('Using the most: ' + us.slice(0, 4).map((g) => g.what + (g.n > 1 ? ' (' + g.n + ')' : '') + ' ' + gb(g.gb)).join(', ') + '.');
-  const old = (srv || []).filter((s) => s.days >= 1);
-  if (old.length) {
-    out.push('App servers still running: ' + old.map((s) => s.project + (s.port ? ' on port ' + s.port : '') + ' (' + age(s.days) + ', ' + gb(s.gb) + ')').join(', ') + '. '
-      + 'Say "stop the old app servers" to stop the ones running more than a day; "let me try it" starts a project\'s again when you want it.');
+  const idle = (srv || []).filter((s) => !inUse(s)), busy = (srv || []).filter((s) => inUse(s));
+  const name = (s) => s.project + (s.port ? ' on port ' + s.port : '') + ' (' + age(s.days) + ', ' + gb(s.gb) + ')';
+  if (idle.length) {
+    out.push('Idle app servers (nothing connected, no change for hours): ' + idle.map(name).join(', ') + '. '
+      + 'Say "stop the idle app servers" to stop them; "let me try it" starts a project\'s again when you want it.');
   }
-  if (r.level !== 'ok') out.push(old.length ? 'Then close the Claude windows you are not using.' : advice(us));
+  if (busy.length) out.push('In use, left alone: ' + busy.map((s) => name(s) + ': ' + inUse(s)).join('; ') + '.');
+  if (r.level !== 'ok') out.push(idle.length ? 'Then close the Claude windows you are not using.' : advice(us));
   return out.join('\n');
 }
 
@@ -180,4 +241,6 @@ function statusNote(r) {
   return r.level === 'low' ? '⚠ Memory nearly full: ask Hatch "how\'s my memory"' : 'Memory tight: Hatch builds one at a time';
 }
 
-module.exports = { reading, users, servers, stopOld, secs, isAppServer, listening, report, statusNote, why };
+const stopOld = stopIdle;                                         // the 0.0.56 name for it
+
+module.exports = { reading, users, servers, stopIdle, stopOld, inUse, freeIfShort, hoursSinceChange, clients, secs, isAppServer, listening, report, statusNote, why };

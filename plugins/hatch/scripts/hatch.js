@@ -15,8 +15,8 @@
  *   hatch.js idea new <name> [--dir d]  start an idea: folder, draft, registry; begins the dream run
  *   hatch.js idea set [--dir d] --json <patch|->
  *   hatch.js limits [on|off]             how much of the weekly Claude limit the builds take; on/off puts the recorder in
- *   hatch.js memory [stop-old]           how close this computer is to running out of memory, what uses it (app servers by
- *                                        project and age), what to close; stop-old stops app servers running over a day
+ *   hatch.js memory [stop-idle]          how close this computer is to running out of memory, what uses it (app servers, idle
+ *                                        or in use), what to close; stop-idle stops idle app servers only
  *                                       front of the status line, or takes it out (setup puts it there)
  *   hatch.js idea change [--dir d] --json <patch|->   (agreed idea: add, edit, remove, decisions, out, open_questions, look_from)
  *   hatch.js idea reopen [--dir d]                    (agreed idea: back to the interview, agree again)
@@ -1477,6 +1477,8 @@ function cmdBuild(argv) {
       const spec = sp.load(dir);
       ensureLimits();
       tr.sweepStale(dir);                                         // a build needs the memory forgotten try apps hold
+      const freed = mem.freeIfShort();                            // and, when memory is short, idle app servers' too
+      if (freed) process.stdout.write(freed + '\n');
       if (spec.refused) {
         hint('dir', dir);
         say(dir, [bd.stopBefore(dir, 'refused').stop], lvl);
@@ -1596,6 +1598,8 @@ function cmdBuild(argv) {
       if (group.length > 1 && !lead.cur.narrow && !process.env.COHDIT_MEM_GB) {
         const m = mem.reading();
         if (m.level !== 'ok') {
+          const freed = mem.freeIfShort();
+          if (freed) process.stdout.write(freed + '\n');
           narrow(dir, cur);
           process.stdout.write((m.level === 'low' ? 'Your computer is nearly out of memory' : 'Memory is getting tight') + ', so I am building one thing at a time from here. ' + (m.level === 'low' ? mem.report(m, mem.users()).split('\n').pop() : '') + '\n');
           hint('memory', m.level);
@@ -2044,6 +2048,8 @@ async function cmdTry(argv) {
     if (t && tr.isStale(t)) { tr.end(dir, t, 'crashed'); t = null; }
     if (sub === 'start') {
       tr.sweepStale(dir);                                         // forgotten try apps elsewhere give their memory back first
+      const freed = mem.freeIfShort();
+      if (freed) process.stdout.write(freed + '\n');
       const build = bd.active(dir);
       if (build && build.skill === 'share' && !sh.pending(dir)) sh.closeIdle(dir, build);   // a question never answered is not a crash
       if (build && build.skill === 'build') {
@@ -3052,9 +3058,9 @@ function dispatch(argv) {
     case 'models': return cmdModels(argv.slice(1));
     case 'allow': return cmdAllow();
     case 'memory': {                                            // "how's my memory"; "stop the old app servers" on the person's word
-      if (argv[1] === 'stop-old') {
-        const gone = mem.stopOld();
-        process.stdout.write(gone.length ? 'Stopped ' + gone.length + ' app server' + (gone.length === 1 ? '' : 's') + ' running more than a day: ' + gone.map((s) => s.project + (s.port ? ' on port ' + s.port : '')).join(', ') + '. That gives back about ' + (Math.round(gone.reduce((n, s) => n + s.gb, 0) * 10) / 10) + ' GB.\n' : 'No app server has been running more than a day.\n');
+      if (argv[1] === 'stop-idle' || argv[1] === 'stop-old') {
+        const gone = mem.stopIdle();
+        process.stdout.write(gone.length ? 'Stopped ' + gone.length + ' idle app server' + (gone.length === 1 ? '' : 's') + ': ' + gone.map((s) => s.project + (s.port ? ' on port ' + s.port : '')).join(', ') + '. That gives back about ' + (Math.round(gone.reduce((n, s) => n + s.gb, 0) * 10) / 10) + ' GB. Servers in use were left alone.\n' : 'No app server is idle: each one is connected to, in a try, or its project changed recently.\n');
         return 0;
       }
       process.stdout.write(mem.report(mem.reading(), mem.users(), mem.servers()) + '\n');
