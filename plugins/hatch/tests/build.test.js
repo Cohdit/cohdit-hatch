@@ -203,7 +203,10 @@ test('the gate: commit refuses failing checks; a logic change goes to the checke
     'Built 2 of 3 things.',
     "Set aside: Letter grid — couldn't finish it",
     'Saved in your GitHub account as abc-friends.',
-    'Nothing more I can build on my own: 1 stopped on a problem ("Letter grid"). Say "status" to see what each needs; "keep building" will not move them.',
+    'Nothing more I can build on my own.',
+    'Stopped on a problem (1):',
+    '  Letter grid',
+    'Say "status" to see what each needs; "keep building" will not move them.',
     'Next: say "let me try it" and check these 2 things yourself.',
   ].join('\n'), 'and what is left, and why, so "keep building" is said only when it would build something');
   assert.equal(hintOf(close, 'next'), 'try');

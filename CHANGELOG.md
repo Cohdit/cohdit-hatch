@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.59 — an easier summary after a build (2026-12-06)
+
+- What is left after a build is a list instead of one long sentence: grouped by why (needs your decision, only you
+  can fix, reached the cost limit for one thing, stopped on a problem), a count on each, one thing a line, three at
+  most, then "and N more"; "status" has the rest. The things that wait on those are said plainly.
+- The share of your weekly Claude limit is one shorter line; "Each thing" shows only when more than one was built,
+  one thing a line.
+
 ## 0.0.58 — only idle app servers are stopped (2026-12-05)
 
 - Hatch now tells an idle app server from one in use, instead of going by age. In use: a browser tab or anything

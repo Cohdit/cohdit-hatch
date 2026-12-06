@@ -109,14 +109,11 @@ const WORDS = {
     failedBefore: (said) => 'Built again after your last try, when you said: "' + said + '". Check that first.',
     tryAnswer: 'Say "pass", or say which one didn\'t work and what you saw.',
     leftAfter: (k, names) => {
-      if (k.ready.length) return plural(k.ready.length, 'more thing') + ' can be built now: say "keep building".';
-      const parts = [];
-      if (k.decide.length) parts.push(k.decide.length + ' need' + (k.decide.length === 1 ? 's' : '') + ' your decision (' + names(k.decide) + ')');
-      if (k.fixHere.length) parts.push(k.fixHere.length + ' need' + (k.fixHere.length === 1 ? 's' : '') + ' something only you can fix (' + names(k.fixHere) + ')');
-      if (k.cost.length) parts.push(k.cost.length + ' reached the cost limit for one thing (' + names(k.cost) + ')');
-      if (k.other.length) parts.push(k.other.length + ' stopped on a problem (' + names(k.other) + ')');
-      if (k.waits.length) parts.push(k.waits.length + ' wait' + (k.waits.length === 1 ? 's' : '') + ' on those');
-      return 'Nothing more I can build on my own: ' + parts.join('; ') + '. Say "status" to see what each needs; "keep building" will not move them.';
+      if (k.ready.length) return [plural(k.ready.length, 'more thing') + ' can be built now: say "keep building".'];
+      return ['Nothing more I can build on my own.',
+        ...names(k.decide, 'Needs your decision'), ...names(k.fixHere, 'Only you can fix'),
+        ...names(k.cost, 'Reached the cost limit for one thing'), ...names(k.other, 'Stopped on a problem'),
+        (k.waits.length ? plural(k.waits.length, 'more thing') + ' can only be built after those. ' : '') + 'Say "status" to see what each needs; "keep building" will not move them.'];
     },
     tryHead: (all, look, rest) => plural(all, 'thing') + ' ready. ' + (look ? 'Look at ' + (look === 1 ? 'this one' : 'these ' + look) + ' first' + (rest ? '; Hatch already saw the other ' + rest + ' work in a browser.' : '.') : 'Hatch already saw them all work in a browser.'),
     lastSaid: (said) => 'Built again. Last time you said: "' + said + '"',
@@ -208,14 +205,11 @@ const WORDS = {
     failedBefore: (said) => 'Rebuilt after a failed try ("' + said + '"). Retest that first.',
     tryAnswer: 'Say "pass", or name the item that failed and what you saw.',
     leftAfter: (k, names) => {
-      if (k.ready.length) return plural(k.ready.length, 'more item') + ' buildable now: say "keep building".';
-      const parts = [];
-      if (k.decide.length) parts.push('needs your decision: ' + names(k.decide));
-      if (k.fixHere.length) parts.push('blocked on access or setup: ' + names(k.fixHere));
-      if (k.cost.length) parts.push('per-item cost limit: ' + names(k.cost));
-      if (k.other.length) parts.push('blocked: ' + names(k.other));
-      if (k.waits.length) parts.push(k.waits.length + ' depend on those');
-      return 'Nothing buildable left. ' + parts.join('; ') + '. Run "status" for details.';
+      if (k.ready.length) return [plural(k.ready.length, 'more item') + ' buildable now: say "keep building".'];
+      return ['Nothing buildable left.',
+        ...names(k.decide, 'Needs your decision'), ...names(k.fixHere, 'Blocked on access or setup'),
+        ...names(k.cost, 'Per-item cost limit'), ...names(k.other, 'Blocked'),
+        (k.waits.length ? k.waits.length + ' more depend on those. ' : '') + 'Run "status" for details.'];
     },
     tryHead: (all, look, rest) => plural(all, 'item') + ' to test. ' + (look ? 'Review ' + look + ' first' + (rest ? '; the other ' + rest + ' passed browser tests.' : '.') : 'All passed browser tests.'),
     lastSaid: (said) => 'Rebuilt after a failed try: "' + said + '"',
@@ -318,16 +312,17 @@ class Ctx {
     let head = null;
     // With a measured rate, the build's own work says its share: the week's move also holds any other build or window
     // running at the same time.
-    if (r && usd && used) head = 'This build used ' + lim.share(r, usd) + ' of your weekly Claude limit (the week went ' + used.from + '% → ' + used.to + '%, with anything else running beside it).';
+    if (r && usd && used) head = 'This build used ' + lim.share(r, usd) + ' of your weekly Claude limit (the week went ' + used.from + '% → ' + used.to + '%, counting anything else running).';
     else if (used) head = 'This build used ' + (used.pct ? 'about ' + used.pct + '%' : 'under 1%') + ' of your weekly Claude limit (' + used.from + '% → ' + used.to + '%).';
     else if (r && usd) head = 'This build used ' + lim.share(r, usd) + ' of your weekly Claude limit.';
     if (!head) return [];
     const work = this.workByItem(rs);
     const each = picked.filter((i) => work.get(i) > 0).map((i) => {
       const p = r ? lim.share(r, work.get(i)).replace(/^about /, '') : used && used.pct && usd ? lim.fmt(used.pct * work.get(i) / usd) : null;
-      return p ? this.title(i) + ' ' + p : null;
+      return p ? this.title(i) + ' — ' + p : null;
     }).filter(Boolean);
-    return each.length > 1 || (each.length === 1 && picked.length === 1 && r) ? [head, 'Each thing: ' + each.join(', ') + '.'] : [head];
+    // One thing built: the head already says it. More: a thing a line, like the list of what is left.
+    return each.length > 1 ? [head, 'Each thing:', ...each.map((e) => '  ' + e)] : [head];
   }
 
   /** Where the week stands, and what the things left would take of it at what a finished thing took so far. Null
@@ -396,7 +391,12 @@ class Ctx {
       }
     }
     if (!ready.length && !waits.length && !decide.length && !fixHere.length && !cost.length && !other.length) return null;
-    return this.w.leftAfter({ ready, waits, decide, fixHere, cost, other }, (list) => list.map((i) => '"' + shortTitle(i.title) + '"').join(', '));
+    // One group per reason: a heading with its count, then a title a line, at most LEFT_SHOWN, so a long list stays
+    // readable; "status" has the rest.
+    const names = (list, head) => !list.length ? [] : [head + ' (' + list.length + '):',
+      ...list.slice(0, LEFT_SHOWN).map((i) => '  ' + shortTitle(i.title)),
+      ...(list.length > LEFT_SHOWN ? ['  and ' + (list.length - LEFT_SHOWN) + ' more'] : [])];
+    return this.w.leftAfter({ ready, waits, decide, fixHere, cost, other }, names);
   }
 
   /** What the thing's browser test used a stand-in for (another company's page, an email, an AI), from notes/ITEM.standins. */
@@ -905,7 +905,7 @@ function viewDigest(c, a) {
     }
     if (lastShared) out.push('Live: ' + lastShared.f.url);
     out.push(...c.weekRun(rs, usd, picked));
-    if (rs.some((r) => r.c === 'RUN_END')) { const left = c.leftLine(); if (left) out.push(left); }
+    if (rs.some((r) => r.c === 'RUN_END')) { const left = c.leftLine(); if (left) out.push(...left); }
     if (done && !stop.some((r) => r.f.cause === 'refused')) out.push(w.nextTry(done));
   } else if (skill === 'share') {
     // The link, what is still to check at it, what failed its try and is not rebuilt, what to do if it is
@@ -1349,6 +1349,8 @@ function checkLine(text) {
 }
 
 /** A title short enough to read at a glance (a bug's title can be a whole error message). */
+const LEFT_SHOWN = 3;   // titles shown per reason in the after-build list of what is left
+
 function shortTitle(text) {
   return cutAt(String(text || '').replace(/\s+/g, ' ').trim(), TRY_TITLE_MAX);
 }

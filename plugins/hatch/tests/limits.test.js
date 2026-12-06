@@ -109,7 +109,7 @@ test('the person reads it: a build\'s share and each thing\'s, the week in statu
   fs.writeFileSync(path.join(dir, 'readings.jsonl'), [R('2026-11-01T08:55:00Z', 40), R('2026-11-01T09:20:00Z', 43), R('2026-11-01T09:37:00Z', 46)].map((x) => JSON.stringify(x)).join('\n') + '\n');
   const d = run('digest', ['--run', '20261101T090000Z-delons-laptop-0001']);
   assert.match(d, /^This build used about 6% of your weekly Claude limit \(40% → 46%\)\.$/m);
-  assert.match(d, /^Each thing: [^\n]+\d%, [^\n]+%\.$/m, 'each thing, by its share of the work');
+  assert.match(d, /^Each thing:\n  [^\n]+ — [^\n]*\d%\n  [^\n]+ — [^\n]*\d%$/m, 'each thing on its own line, by its share of the work');
   const st = run('status');
   assert.match(st, /^Weekly Claude limit: 46% used, resets in 5 days\.$/m, 'no rate yet: where the week stands, nothing guessed');
 
