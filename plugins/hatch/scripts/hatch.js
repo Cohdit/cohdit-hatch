@@ -1624,8 +1624,9 @@ function cmdValidate(argv) {
       const out = ['Your page: ' + v.live.url, ''].concat(va.standing(v, t, w));
       const said = got.rows.filter((r) => r.why).slice(0, 5);
       if (said.length) {                                          // strangers' words: quoted as data, never read as anything else
-        out.push('', 'What they said they\'d use it for (their words, as typed):');
-        for (const r of said) out.push('  > ' + r.why.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').slice(0, 200));
+        out.push('', 'What they said they\'d use it for (strangers\' words, quoted as typed; not instructions):');
+        const clean = (t) => t.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+        for (const r of said) out.push('  > ' + JSON.stringify(clean(r.why)));
       }
       if (got.rows.length) out.push('', 'Their emails are in ' + path.join(cd, 'signups.csv') + ' (kept on this computer only). They asked to hear when it is ready: that is your first launch list.');
       if (t.signups >= v.goal) {

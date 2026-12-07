@@ -215,7 +215,7 @@ test('the count: below the goal it says what to do next; at the goal the mock-up
   const met = V(h, dir, ['status'], null, { COHDIT_NOW: '2026-11-04T10:00:00Z' });
   assert.equal(hintOf(met, 'next'), 'mock');
   assert.match(met.out, /21 of 20 sign-ups/);
-  assert.match(met.out, /^  > my shoebox of receipts$/m);
+  assert.match(met.out, /^  > "my shoebox of receipts"$/m);
   assert.match(met.out, /That's the evidence: 21 people want this/);
   const csv = fs.readFileSync(path.join(dir, '.cohdit', 'signups.csv'), 'utf8');
   assert.match(csv, /sam@example\.com/);
