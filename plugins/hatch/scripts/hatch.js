@@ -1578,7 +1578,22 @@ function validateStop(spec) {
   return 'Your landing page needs ' + v.goal + ' sign-ups before I build. Say "how\'s my page doing" to see where it stands.\n';
 }
 
-function cmdValidate(argv) {
+/** Confirmation emails for a landing page: a pass from Cohdit, kept as the page project's secret, so each sign-up is
+ *  confirmed by email from Cohdit's address. Returns 'on', or why it is off (the sign-ups are saved either way). */
+async function landingMail(run, dir, spec, name, url, scope) {
+  let pass = null;
+  if (process.env.COHDIT_PROBES) pass = process.env.COHDIT_LANDING_PASS || null;   // tests never reach Cohdit
+  else {
+    try { pass = await api.landingPass(spec.name, url); } catch (e) { return e && e.code ? e.code : 'unavailable'; }
+  }
+  if (!pass) return 'unavailable';
+  const o = { cwd: va.root(dir), timeout: bd.NET_MS };
+  const a = sh.vc(run, sh.scoped(['env', 'add', 'LANDING_MAIL_PASS', '--environment', 'production', '--sensitive', '--force', '--yes'], scope), Object.assign({ input: pass }, o));
+  const b = sh.vc(run, sh.scoped(['env', 'add', 'LANDING_MAIL_URL', '--environment', 'production', '--no-sensitive', '--force', '--yes'], scope), Object.assign({ input: api.landingConfirmUrl() }, o));
+  return a.code === 0 && b.code === 0 ? 'on' : 'hosting';
+}
+
+async function cmdValidate(argv) {
   const sub = argv[0];
   const rest = argv.slice(1);
   try {
@@ -1758,9 +1773,11 @@ function cmdValidate(argv) {
           if (s.code !== 0 && !/exist/i.test(s.err + s.out)) { process.stderr.write('hatch: ' + sh.tail(s.err + '\n' + s.out) + '\n'); process.stdout.write('Your hosting would not make the private store the sign-ups go in. Say "put it live" to try again.\n'); hint('hint', 'connector'); return 1; }
           sh.record(dir, bd.readCfg(dir), { landing_store: store });
         }
+        const mail = await landingMail(prun, dir, spec, name, (v.live && v.live.url) || c.landing_url || 'https://' + name + '.vercel.app', scope);
+        hint('mail', mail);
         const d = sh.deploy(prun, va.root(dir), name, scope);
         if (!d.ok) { process.stderr.write('hatch: ' + d.message + '\n'); process.stdout.write('Putting the page live didn\'t work. Say "put it live" to try again.\n'); hint('hint', 'connector'); return 1; }
-        p = { url: d.url, prod: d.prod, name, started: ml.utcNow() };
+        p = { url: d.url, prod: d.prod, name, started: ml.utcNow(), mail };
         local.validate_deploy = p;
         sp.writeLocal(dir, local);
       }
@@ -1786,6 +1803,7 @@ function cmdValidate(argv) {
       process.stdout.write([
         'Your page is live: ' + live, '',
         'Now the test. ' + v.goal + ' people need to sign up by ' + va.dateWords(w.ends) + ' before I build anything.',
+        p.mail === 'on' ? 'Everyone who signs up gets an email confirming it, sent for ' + spec.name + ' from Cohdit\'s address.' : 'Sign-ups are saved, but confirmation emails are off this time (' + (p.mail === 'hosting' ? 'your hosting would not take the setting' : 'Cohdit could not be reached') + '); say "put it live" again later to turn them on.',
         'Send the link to ' + (local.validate_who || 'the people it is for').replace(/[.\s]+$/, '') + '.',
         'Send it one by one, with a line of your own ("I\'m thinking of making this. Would you use it?"): a personal message gets far more replies than a post. Friends signing up to be kind tell you nothing; strangers who have the problem do.',
         '', 'Say "how\'s my page doing" any time to see the count and what people said.',

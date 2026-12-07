@@ -136,7 +136,7 @@ function brief(dir, spec, notes, earlier) {
     '- `' + DIR + '/' + INDEX + '`: the one page. Above the fold on a phone: the headline, one line under it, the sign-up. Below: how it works in three short steps, a picture of the product as it would look (drawn in HTML/SVG, never a photo or a stock image), who it is for, and the sign-up again at the end.',
     '- `' + DIR + '/' + LOOK + '`: the page\'s look. Pictures as inline SVG or files under `' + DIR + '/`.',
     '- The sign-up: `<form data-signup>` with `<input type="email" name="email" required>`, an optional `<textarea name="why">` asking one question whose answer tells the person whether this is real (what they would use it for, or what they do today instead), and a button. Use the same form twice if you like (top and bottom).',
-    '- `<div data-thanks hidden>`: what someone sees after signing up. Thank them and ask them to pass the link on.',
+    '- `<div data-thanks hidden>`: what someone sees after signing up. Thank them, say a confirmation email is on its way (from Hatch, for this idea), and ask them to pass the link on.',
     '- `<p data-privacy>`: one line by the form: their email is only used to tell them when it is ready.',
     '- `<script src="' + CLIENT + '" defer></script>` before `</body>`. The script writes ' + CLIENT + ', the sign-up function and the rest; never write them yourself.',
     '- `<title>`, a meta description, and `og:title`, `og:description` meta tags: the link will mostly be pasted into messages.',
@@ -226,6 +226,12 @@ export default async function handler(req, res) {
   if (!EMAIL.test(email)) return res.status(400).json({ ok: false });
   const id = createHash('sha256').update(email).digest('hex').slice(0, 16);
   await put('${SIGNUP_PREFIX}' + id + '-' + Date.now() + '.json', JSON.stringify({ email, why: clip(b.why, 1000), at, ref: clip(b.ref, 200) }), opts);
+  const pass = process.env.LANDING_MAIL_PASS, url = process.env.LANDING_MAIL_URL;
+  if (pass && url) {   // Cohdit emails them to confirm; the sign-up is saved whatever happens here
+    try {
+      await fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + pass, 'content-type': 'application/json' }, body: JSON.stringify({ email }), signal: AbortSignal.timeout(5000) });
+    } catch (e) { /* the sign-up still counts */ }
+  }
   return res.status(200).json({ ok: true });
 }
 `;

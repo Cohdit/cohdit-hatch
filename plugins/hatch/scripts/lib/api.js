@@ -304,6 +304,15 @@ async function send(pathname, body, ms) {
   } catch (e) { return false; }
 }
 
+/** A landing page's pass (THIN-CLIENT.md § Landing pages): lets the page ask Cohdit to confirm each sign-up by email. */
+async function landingPass(name, url) {
+  const r = await call('/landing', { name: String(name), url: String(url) });
+  if (!r || typeof r.pass !== 'string' || !/^lp_[\w-]+\.[\w-]{32}$/.test(r.pass)) throw new HatchError('unavailable');
+  return r.pass;
+}
+/** Where the page's function asks for that email. */
+function landingConfirmUrl() { return new URL(base()).origin + '/api/landing/v1/confirm'; }
+
 /** What this key owns and could add: {experts:[{slug,name,field}], available:[{slug,name,field,pitch,price,free_left}]}. */
 function me(opts) { return call('/me' + (opts && opts.fresh ? '?fresh=1' : '')); }
 /** One free question to an agent this key does not own: {answer, left}. */
@@ -359,6 +368,6 @@ function dataJson(name) { return JSON.parse(dataText(name)); }
 
 module.exports = {
   BASE, FRESH_MS, STALE_MS, DOWN_MS, KEY_RE, SLUG_RE, limits, NAMES, READ_ONLY, BRIEFED, MESSAGES, HatchError, message,
-  me, send, askFree, buyLink, manage, preloadExperts, expertJson,
+  me, send, askFree, landingPass, landingConfirmUrl, buyLink, manage, preloadExperts, expertJson,
   home, keyFile, cacheFile, downFile, machineFile, machineId, readKey, fetchContent, setKey, keyStatus, preloadData, dataText, dataJson, agentText,
 };

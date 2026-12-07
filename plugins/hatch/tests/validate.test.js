@@ -30,6 +30,8 @@ function home(extra = {}) {
     [VC + 'link --yes --project receipt-keeper-landing']: OK,
     [VC + 'blob create-store receipt-keeper-landing-signups --access private --yes']: OK,
     [VC + 'deploy --prod --yes --project receipt-keeper-landing --create-if-missing --no-wait --json']: { code: 0, out: JSON.stringify({ status: 'ok', deployment: { id: 'dpl_1', url: DEP_URL, readyState: 'QUEUED' } }) },
+    [VC + 'env add LANDING_MAIL_PASS --environment production --sensitive --force --yes']: OK,
+    [VC + 'env add LANDING_MAIL_URL --environment production --no-sensitive --force --yes']: OK,
     [VC + 'inspect ' + DEP_URL + ' --wait --timeout 8m --json']: { code: 0, out: JSON.stringify({ readyState: 'READY', aliases: ['receipt-keeper-landing.vercel.app'] }) },
   };
   Object.assign(probes, extra);
@@ -200,6 +202,27 @@ test('live: own project and private store, the link, the date, who to send it to
   const o = V(h, dir, ['open']);
   assert.equal(o.code, 0, 'open on a live page is its status');
   assert.match(o.out, /1 of 20 sign-ups/);
+});
+
+test('confirmation emails: on with a pass from Cohdit, kept as the page\'s secret; off says so and the page still goes live', () => {
+  const h = home();
+  const dir = agreed(h);
+  drawn(h, dir);
+  const on = V(h, dir, ['go'], null, { COHDIT_LANDING_PASS: 'lp_e30.' + 'a'.repeat(32) });
+  assert.equal(on.code, 0, on.err);
+  assert.equal(hintOf(on, 'mail'), 'on');
+  assert.match(on.out, /Everyone who signs up gets an email confirming it, sent for Receipt Keeper from Cohdit's address\./);
+  assert.doesNotMatch(on.out + on.err, /lp_e30/, 'the pass is never printed');
+  const fn = fs.readFileSync(path.join(dir, 'landing', 'api', 'signup.js'), 'utf8');
+  assert.match(fn, /process\.env\.LANDING_MAIL_PASS/);
+  assert.match(fn, /the sign-up is saved whatever happens here/);
+  const h2 = home();
+  const dir2 = agreed(h2);
+  drawn(h2, dir2);
+  const off = V(h2, dir2, ['go']);
+  assert.equal(off.code, 0, off.err);
+  assert.equal(hintOf(off, 'mail'), 'unavailable');
+  assert.match(off.out, /confirmation emails are off this time \(Cohdit could not be reached\)/);
 });
 
 test('the count: below the goal it says what to do next; at the goal the mock-up opens; emails stay local', () => {
