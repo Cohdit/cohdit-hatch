@@ -204,13 +204,16 @@ test('the count: below the goal it says what to do next; at the goal the mock-up
   assert.match(V(h, dir, ['status'], null, { COHDIT_NOW: '2026-11-02T10:00:00Z' }).out, /not landing yet/);
   fs.mkdirSync(path.join(dir, '.cohdit', 'signups'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.cohdit', 'signups', 'a.json'), JSON.stringify({ email: 'sam@example.com', why: 'my shoebox of receipts', at: '2026-11-02T09:00:00Z' }));
+  fs.writeFileSync(path.join(dir, '.cohdit', 'signups', 'b.json'), JSON.stringify({ email: 'x@example.com', why: '=HYPERLINK("http://evil")', at: '2026-11-02T08:00:00Z' }));
   setProbes(h, store(21, 70, LIVE_AT, 3));
   const met = V(h, dir, ['status'], null, { COHDIT_NOW: '2026-11-04T10:00:00Z' });
   assert.equal(hintOf(met, 'next'), 'mock');
   assert.match(met.out, /21 of 20 sign-ups/);
   assert.match(met.out, /"my shoebox of receipts"/);
   assert.match(met.out, /That's the evidence: 21 people want this/);
-  assert.match(fs.readFileSync(path.join(dir, '.cohdit', 'signups.csv'), 'utf8'), /sam@example\.com/);
+  const csv = fs.readFileSync(path.join(dir, '.cohdit', 'signups.csv'), 'utf8');
+  assert.match(csv, /sam@example\.com/);
+  assert.match(csv, /"'=HYPERLINK\(""http:\/\/evil""\)"/, 'a formula from a stranger is kept as plain text');
   assert.equal(specOf(dir).validate.met.signups, 21);
   assert.equal(hintOf(run(h, ['mock', 'open', '--dir', dir]), 'next'), 'designer', 'the mock-up may be drawn now');
   const recs = events(dir).filter((r) => r.c === 'VALIDATE').map((r) => r.f.state);

@@ -1533,7 +1533,9 @@ function pullSignups(run, dir, v, scope) {
     seen.add(r.email);
     rows.push(r);
   }
-  const csv = ['email,signed_up,why'].concat(rows.map((r) => [r.email, r.at, r.why || ''].map((x) => '"' + String(x).replace(/"/g, '""') + '"').join(',')));
+  // Strangers wrote these: a cell that starts like a formula is made plain text, so opening the file runs nothing.
+  const cell = (x) => { let t = String(x); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+  const csv = ['email,signed_up,why'].concat(rows.map((r) => [r.email, r.at, r.why || ''].map(cell).join(',')));
   fs.writeFileSync(path.join(sp.cohditDir(dir), 'signups.csv'), csv.join('\n') + '\n');
   return { names, rows: rows.sort((a, b) => String(b.at).localeCompare(String(a.at))) };
 }
