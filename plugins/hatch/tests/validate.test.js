@@ -165,6 +165,12 @@ test('the page: the pitcher\'s brief, a page without its sign-up refused, a stra
   for (const f of ['signup.js', 'api/signup.js', 'package.json', '.gitignore']) assert.ok(fs.existsSync(path.join(dir, 'landing', f)), f);
   assert.match(fs.readFileSync(path.join(dir, 'landing', 'api', 'signup.js'), 'utf8'), /access: 'private'/);
   assert.deepEqual(va.lint(dir), [], 'the script\'s own files never trip its own check');
+  fs.writeFileSync(path.join(dir, 'landing', 'api', 'evil.js'), 'export default () => {}');
+  fs.writeFileSync(path.join(dir, 'landing', 'vercel.json'), '{}');
+  const code = va.lint(dir).join('\n');
+  assert.match(code, /api\/evil\.js is not a page/);
+  assert.match(code, /vercel\.json is not a page/);
+  fs.rmSync(path.join(dir, 'landing', 'api', 'evil.js')); fs.rmSync(path.join(dir, 'landing', 'vercel.json'));
   const c = V(h, dir, ['change', '--note', 'make the headline about saving money']);
   assert.equal(hintOf(c, 'next'), 'pitcher');
   assert.match(fs.readFileSync(hintOf(c, 'brief'), 'utf8'), /make the headline about saving money/);
@@ -209,7 +215,7 @@ test('the count: below the goal it says what to do next; at the goal the mock-up
   const met = V(h, dir, ['status'], null, { COHDIT_NOW: '2026-11-04T10:00:00Z' });
   assert.equal(hintOf(met, 'next'), 'mock');
   assert.match(met.out, /21 of 20 sign-ups/);
-  assert.match(met.out, /"my shoebox of receipts"/);
+  assert.match(met.out, /^  > my shoebox of receipts$/m);
   assert.match(met.out, /That's the evidence: 21 people want this/);
   const csv = fs.readFileSync(path.join(dir, '.cohdit', 'signups.csv'), 'utf8');
   assert.match(csv, /sam@example\.com/);
@@ -272,4 +278,7 @@ test('the hook holds the pitcher to landing/', () => {
   const at = (file) => hatch.denyDecision({ tool_name: 'Write', tool_input: { file_path: file }, agent_type: 'hatch:pitcher', cwd: '/x' }, projects, '/home', '/p/hatch.js');
   assert.equal(at('/x/landing/index.html'), null);
   assert.match(at('/x/app/page.tsx'), /the pitcher writes the landing page, under landing\//);
+  assert.equal(at('/x/landing/look.css'), null);
+  assert.match(at('/x/landing/api/signup.js'), /under landing\//, 'never the code that runs');
+  assert.match(at('/x/landing/vercel.json'), /under landing\//);
 });

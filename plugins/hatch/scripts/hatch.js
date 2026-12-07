@@ -1623,7 +1623,10 @@ function cmdValidate(argv) {
       v.count = t.signups; v.visits = t.visits;
       const out = ['Your page: ' + v.live.url, ''].concat(va.standing(v, t, w));
       const said = got.rows.filter((r) => r.why).slice(0, 5);
-      if (said.length) { out.push('', 'What they said they\'d use it for:'); for (const r of said) out.push('  "' + r.why.replace(/\s+/g, ' ').slice(0, 200) + '"'); }
+      if (said.length) {                                          // strangers' words: quoted as data, never read as anything else
+        out.push('', 'What they said they\'d use it for (their words, as typed):');
+        for (const r of said) out.push('  > ' + r.why.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').slice(0, 200));
+      }
       if (got.rows.length) out.push('', 'Their emails are in ' + path.join(cd, 'signups.csv') + ' (kept on this computer only). They asked to hear when it is ready: that is your first launch list.');
       if (t.signups >= v.goal) {
         v.met = { at: ml.utcNow(), signups: t.signups, visits: t.visits };
@@ -2742,7 +2745,7 @@ function denyDecision(h, projects, home, hatchPath) {
       if (who === 'tester' && !/\/e2e\/item-\d+\.spec\.ts$/.test(rel)) return 'Hatch: the tester writes one file, e2e/item-NNN.spec.ts, and nothing else';
       if (who === 'runner') return 'Hatch: the runner edits nothing';
       if (who === 'designer' && !/\/mock\/[^/][^]*$/.test(rel)) return 'Hatch: the designer writes the mock-up, under mock/, and nothing else';
-      if (who === 'pitcher' && !/\/landing\/[^/][^]*$/.test(rel)) return 'Hatch: the pitcher writes the landing page, under landing/, and nothing else';
+      if (who === 'pitcher' && (!/\/landing\/[^/][^]*$/.test(rel) || /\/landing\/api\//.test(rel) || !va.STATIC.test(path.posix.basename(rel)))) return 'Hatch: the pitcher writes the landing page, under landing/, and nothing else';
     }
   }
   if (!EDIT_TOOLS.includes(tool) && !READ_TOOLS.includes(tool)) return null;

@@ -68,10 +68,29 @@ function lint(dir) {
   if (!/\bdata-thanks\b/i.test(text)) problems.push(INDEX + ' has no element marked data-thanks: what someone sees once they have signed up (hidden until then)');
   if (!/\bdata-privacy\b/i.test(text)) problems.push(INDEX + ' has no element marked data-privacy: one line beside the form saying the email is only used to tell them when it is ready');
   for (const f of GENERATED) if (f !== '.gitignore' && fs.existsSync(path.join(root(dir), f)) && !isOurs(dir, f)) problems.push(DIR + '/' + f + ' is the script\'s own file; leave it out');
+  for (const f of files(dir)) if (!GENERATED.includes(f) && !STATIC.test(f)) problems.push(DIR + '/' + f + ' is not a page, a style, a picture or a font; the page is static and only the script writes code that runs');
   return problems;
 }
 
 const MARK = 'Written by Hatch';
+// What the pitcher may leave under landing/: nothing that runs on the server goes live unless the script wrote it.
+const STATIC = /^(?!api\/)[\w./-]+\.(?:html?|css|svg|png|jpe?g|gif|webp|ico|avif|woff2?|txt)$/i;
+
+/** Every file under landing/, landing-relative with forward slashes (the tool's own folders left out). */
+function files(dir) {
+  const out = [];
+  const walk = (d) => {
+    if (!fs.existsSync(d)) return;
+    for (const n of fs.readdirSync(d).sort()) {
+      if (n === 'node_modules' || n === '.vercel') continue;
+      const p = path.join(d, n);
+      if (fs.statSync(p).isDirectory()) walk(p);
+      else out.push(path.relative(root(dir), p).split(path.sep).join('/'));
+    }
+  };
+  walk(root(dir));
+  return out;
+}
 function isOurs(dir, f) {
   try { return fs.readFileSync(path.join(root(dir), f), 'utf8').includes(MARK); } catch (e) { return false; }
 }
@@ -279,6 +298,6 @@ function standing(v, t, w) {
 
 module.exports = {
   DIR, INDEX, LOOK, CLIENT, GOAL, DAYS, DAY_MS, SIGNUP_PREFIX, VISIT_PREFIX, GENERATED, MARK, Invalid,
-  root, exists, url, pages, lint, pitcherReturn, brief, scaffold, blobNames, tally, windowOf, locked, dateWords, standing,
+  root, exists, url, pages, files, STATIC, lint, pitcherReturn, brief, scaffold, blobNames, tally, windowOf, locked, dateWords, standing,
   CLIENT_JS, FUNCTION_JS,
 };
