@@ -8,6 +8,8 @@
 - Nothing is drawn or built until 20 people sign up within a week of the page going live. "How's my page doing" shows
   the count, the visits, what people said they would use it for, and what to do next; the emails are saved on your
   computer only.
+- Everyone who signs up gets an email confirming it ("You're on the list for <your idea>"), sent through Cohdit, so you
+  need no email account or web address of your own. The sign-up is saved even if the email cannot be sent.
 - After a week below 20: change the page (the week starts again), build it anyway (recorded on the idea), or drop
   it. Ideas agreed before this version are not stopped.
 
