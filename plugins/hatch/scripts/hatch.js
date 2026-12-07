@@ -1512,18 +1512,40 @@ function validateDecision(dir, state, extra, decide) {
   appendEvents(cd, run, ev);
 }
 
+/** How the store is read: from an empty folder (the publishing tool trips over the development secrets it pulls into
+ *  landing/.env.local), with the store's key from the project's production settings in the child's environment only.
+ *  The key is never printed, kept or passed on a command line; the pulled file is deleted at once. */
+function storeAccess(run, dir, name, scope) {
+  const spool = ml.spoolDir(dir);
+  const where = path.join(spool, 'blob');
+  fs.mkdirSync(where, { recursive: true });
+  const env = Object.assign({}, process.env);
+  delete env.VERCEL_OIDC_TOKEN; delete env.BLOB_STORE_ID; delete env.BLOB_READ_WRITE_TOKEN;
+  if (!fs.existsSync(path.join(va.root(dir), '.vercel', 'project.json')) && name) sh.link(run, va.root(dir), name, scope);
+  const file = path.join(spool, 'landing-' + process.pid + '.env');
+  try {
+    const p = sh.vc(run, sh.scoped(['env', 'pull', file, '--environment', 'production', '--yes'], scope), { cwd: va.root(dir), timeout: bd.NET_MS });
+    const m = p.code === 0 && fs.existsSync(file) ? /^BLOB_READ_WRITE_TOKEN="?([^"\n]+)"?$/m.exec(fs.readFileSync(file, 'utf8')) : null;
+    if (m) env.BLOB_READ_WRITE_TOKEN = m[1];
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+  return { cwd: env.BLOB_READ_WRITE_TOKEN ? where : va.root(dir), env, timeout: bd.NET_MS };
+}
+
 /** Every sign-up the live page saved, newest first, downloaded once into .cohdit/signups/ (never committed). */
-function pullSignups(run, dir, v, scope) {
+function pullSignups(run, dir, v, scope, name) {
   const into = path.join(sp.cohditDir(dir), 'signups');
-  const ls = sh.vc(run, sh.scoped(['blob', 'list', '--prefix', va.SIGNUP_PREFIX, '--limit', '1000', '--json'], scope), { cwd: va.root(dir), timeout: bd.NET_MS });
-  const lv = sh.vc(run, sh.scoped(['blob', 'list', '--prefix', va.VISIT_PREFIX, '--limit', '1000', '--json'], scope), { cwd: va.root(dir), timeout: bd.NET_MS });
+  const o = storeAccess(run, dir, name, scope);
+  const ls = sh.vc(run, sh.scoped(['blob', 'list', '--prefix', va.SIGNUP_PREFIX, '--limit', '1000', '--json'], scope), o);
+  const lv = sh.vc(run, sh.scoped(['blob', 'list', '--prefix', va.VISIT_PREFIX, '--limit', '1000', '--json'], scope), o);
   if (ls.code !== 0) return null;
   const names = va.blobNames(ls.out).concat(lv.code === 0 ? va.blobNames(lv.out) : []);
   fs.mkdirSync(into, { recursive: true });
   for (const n of names.filter((x) => x.startsWith(va.SIGNUP_PREFIX))) {
     const file = path.join(into, path.basename(n));
     if (fs.existsSync(file)) continue;
-    sh.vc(run, sh.scoped(['blob', 'get', n, '--access', 'private', '--output', file], scope), { cwd: va.root(dir), timeout: bd.NET_MS });
+    sh.vc(run, sh.scoped(['blob', 'get', n, '--access', 'private', '--output', file], scope), o);
   }
   const rows = [];
   const seen = new Set();
@@ -1616,7 +1638,7 @@ function cmdValidate(argv) {
         return 0;
       }
       const run = doc.runner();
-      const got = pullSignups(run, dir, v, scope);
+      const got = pullSignups(run, dir, v, scope, ((cfg.connectors || {}).vercel || {}).landing);
       if (!got) { process.stdout.write('I couldn\'t reach your hosting to count sign-ups. Try again in a minute.\n'); hint('hint', 'offline'); return 1; }
       const t = va.tally(got.names, v.live.at, v.days);
       const w = va.windowOf(v.live.at, v.days, ml.utcNow());
@@ -1754,7 +1776,7 @@ function cmdValidate(argv) {
         return 1;
       }
       const live = sh.productionUrl(prun, p.name, scope, insp, p.prod);
-      v.live = { at: ml.utcNow(), url: live };
+      v.live = { at: (v.live && v.live.at) || ml.utcNow(), url: live };   // a fix to a live page keeps its week; "again" starts a new one
       sp.save(dir, spec);
       sh.record(dir, bd.readCfg(dir), { landing_url: live });
       local.validate_done = true;

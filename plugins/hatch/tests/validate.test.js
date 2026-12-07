@@ -164,6 +164,13 @@ test('the page: the pitcher\'s brief, a page without its sign-up refused, a stra
   assert.match(d.out, /say "put it live"/);
   for (const f of ['signup.js', 'api/signup.js', 'package.json', '.gitignore']) assert.ok(fs.existsSync(path.join(dir, 'landing', f)), f);
   assert.match(fs.readFileSync(path.join(dir, 'landing', 'api', 'signup.js'), 'utf8'), /access: 'private'/);
+  const client = fs.readFileSync(path.join(dir, 'landing', 'signup.js'), 'utf8');
+  assert.match(client, /\[hidden\]\{display:none!important\}/, 'the form goes away after a sign-up, whatever the page\'s own styles say');
+  assert.match(client, /trap\.name = 'hatch_trap'/, 'a trap name no autofill fills');
+  assert.match(fs.readFileSync(path.join(dir, 'landing', '.vercelignore'), 'utf8'), /^\.env\*$/m, 'the tool\'s pulled secrets never go up');
+  fs.writeFileSync(path.join(dir, 'landing', '.env.local'), 'X=1');
+  assert.deepEqual(va.lint(dir), [], 'the publishing tool\'s own files are not the pitcher\'s');
+  fs.rmSync(path.join(dir, 'landing', '.env.local'));
   assert.deepEqual(va.lint(dir), [], 'the script\'s own files never trip its own check');
   fs.writeFileSync(path.join(dir, 'landing', 'api', 'evil.js'), 'export default () => {}');
   fs.writeFileSync(path.join(dir, 'landing', 'vercel.json'), '{}');

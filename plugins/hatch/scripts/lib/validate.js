@@ -24,7 +24,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const SIGNUP_PREFIX = 'signups/';
 const VISIT_PREFIX = 'visits/';
 const REASON_MAX = 400;
-const GENERATED = [CLIENT, 'api/signup.js', 'package.json', '.gitignore'];
+const GENERATED = [CLIENT, 'api/signup.js', 'package.json', '.gitignore', '.vercelignore'];
 
 class Invalid extends Error {}
 
@@ -67,7 +67,7 @@ function lint(dir) {
   }
   if (!/\bdata-thanks\b/i.test(text)) problems.push(INDEX + ' has no element marked data-thanks: what someone sees once they have signed up (hidden until then)');
   if (!/\bdata-privacy\b/i.test(text)) problems.push(INDEX + ' has no element marked data-privacy: one line beside the form saying the email is only used to tell them when it is ready');
-  for (const f of GENERATED) if (f !== '.gitignore' && fs.existsSync(path.join(root(dir), f)) && !isOurs(dir, f)) problems.push(DIR + '/' + f + ' is the script\'s own file; leave it out');
+  for (const f of GENERATED) if (!f.startsWith('.') && fs.existsSync(path.join(root(dir), f)) && !isOurs(dir, f)) problems.push(DIR + '/' + f + ' is the script\'s own file; leave it out');
   for (const f of files(dir)) if (!GENERATED.includes(f) && !STATIC.test(f)) problems.push(DIR + '/' + f + ' is not a page, a style, a picture or a font; the page is static and only the script writes code that runs');
   return problems;
 }
@@ -82,7 +82,7 @@ function files(dir) {
   const walk = (d) => {
     if (!fs.existsSync(d)) return;
     for (const n of fs.readdirSync(d).sort()) {
-      if (n === 'node_modules' || n === '.vercel') continue;
+      if (n === 'node_modules' || n === '.vercel' || /^\.env/.test(n)) continue;   // the publishing tool's own
       const p = path.join(d, n);
       if (fs.statSync(p).isDirectory()) walk(p);
       else out.push(path.relative(root(dir), p).split(path.sep).join('/'));
@@ -155,7 +155,8 @@ function scaffold(dir) {
     [CLIENT]: CLIENT_JS,
     'api/signup.js': FUNCTION_JS,
     'package.json': JSON.stringify({ name: 'landing', private: true, type: 'module', description: MARK + ': the landing page\'s sign-up', dependencies: { '@vercel/blob': '^2.0.0' } }, null, 2) + '\n',
-    '.gitignore': '.vercel\nnode_modules\n',
+    '.gitignore': '.vercel\nnode_modules\n.env*\n',
+    '.vercelignore': '.env*\n.vercel\nnode_modules\n',
   };
   for (const [f, body] of Object.entries(files)) fs.writeFileSync(path.join(r, f), body);
 }
@@ -170,9 +171,13 @@ const CLIENT_JS = `// ${MARK}: sends the sign-up and counts a visit once per bro
     if (live && !localStorage.getItem('hatch-visited')) { localStorage.setItem('hatch-visited', '1'); post({ kind: 'visit', ref: document.referrer }).catch(function () {}); }
   } catch (e) { /* private mode */ }
   var thanks = document.querySelector('[data-thanks]');
+  // A page's own styles (display: grid on a form) beat the hidden attribute: make hidden mean hidden.
+  var css = document.createElement('style');
+  css.textContent = '[hidden]{display:none!important}';
+  document.head.appendChild(css);
   document.querySelectorAll('form[data-signup]').forEach(function (form) {
     var trap = document.createElement('input');
-    trap.name = 'website'; trap.tabIndex = -1; trap.autocomplete = 'off'; trap.setAttribute('aria-hidden', 'true');
+    trap.name = 'hatch_trap'; trap.type = 'text'; trap.tabIndex = -1; trap.autocomplete = 'off'; trap.setAttribute('aria-hidden', 'true');
     trap.style.cssText = 'position:absolute;left:-9999px;width:1px;height:1px;opacity:0';
     form.appendChild(trap);
     form.addEventListener('submit', function (e) {
@@ -185,7 +190,7 @@ const CLIENT_JS = `// ${MARK}: sends the sign-up and counts a visit once per bro
       };
       if (!live) { done(); return; }
       if (button) button.disabled = true;
-      post({ kind: 'signup', email: data.get('email'), why: data.get('why') || '', website: data.get('website') || '', ref: document.referrer })
+      post({ kind: 'signup', email: data.get('email'), why: data.get('why') || '', trap: data.get('hatch_trap') || '', ref: document.referrer })
         .then(function (r) { if (!r.ok) throw new Error(); done(); })
         .catch(function () {
           if (button) button.disabled = false;
@@ -216,7 +221,7 @@ export default async function handler(req, res) {
     await put('${VISIT_PREFIX}' + Date.now() + '-' + randomBytes(4).toString('hex') + '.json', JSON.stringify({ at, ref: clip(b.ref, 200) }), opts);
     return res.status(200).json({ ok: true });
   }
-  if (b.website) return res.status(200).json({ ok: true });
+  if (b.trap) return res.status(200).json({ ok: true });
   const email = clip(b.email, 254).toLowerCase();
   if (!EMAIL.test(email)) return res.status(400).json({ ok: false });
   const id = createHash('sha256').update(email).digest('hex').slice(0, 16);
