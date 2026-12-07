@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.60 — prove people want it before it is built (2026-12-07)
+
+- A new step between the interview and the mock-up: "make my landing page". Hatch writes one page that pitches the
+  agreed idea, opens it for you to change, and on "put it live" publishes it in your own hosting as its own project,
+  with the sign-ups going to a private store in your account.
+- Nothing is drawn or built until 20 people sign up within a week of the page going live. "How's my page doing" shows
+  the count, the visits, what people said they would use it for, and what to do next; the emails are saved on your
+  computer only.
+- After a week below 20: change the page (the week starts again), build it anyway (recorded on the idea), or drop
+  it. Ideas agreed before this version are not stopped.
+
 ## 0.0.59 — an easier summary after a build (2026-12-06)
 
 - What is left after a build is a list instead of one long sentence: grouped by why (needs your decision, only you

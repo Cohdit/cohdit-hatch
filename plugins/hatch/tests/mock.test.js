@@ -39,6 +39,7 @@ function agreed(h, name = 'ABC Friends') {
   const dir = hintOf(n, 'dir');
   assert.equal(run(h, ['idea', 'set', '--dir', dir, '--json', JSON.stringify({ items: ITEMS, gates: GATES })]).code, 0);
   assert.equal(run(h, ['idea', 'agree', '--dir', dir]).code, 0);
+  H.validated(dir);
   return dir;
 }
 
@@ -206,6 +207,7 @@ test('the look the person already has goes to the designer, set at the interview
   const dir = hintOf(n, 'dir');
   assert.equal(run(h, ['idea', 'set', '--dir', dir, '--json', JSON.stringify({ items: ITEMS, gates: GATES, look_from: 'the app it replaces, in ~/apps/old-board' })]).code, 0);
   assert.equal(run(h, ['idea', 'agree', '--dir', dir]).code, 0);
+  H.validated(dir);
   assert.match(fs.readFileSync(hintOf(M(h, dir, ['open']), 'brief'), 'utf8'), /## The look they already have\nThe person already has a look this must match: the app it replaces, in ~\/apps\/old-board\. Open it before you draw/);
   const c = run(h, ['idea', 'change', '--dir', dir, '--json', JSON.stringify({ look_from: 'their brand at https://example.com' })]);
   assert.equal(c.code, 0, c.err);

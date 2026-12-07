@@ -33,6 +33,11 @@
  *   hatch.js mock change --note <text|->
  *                                       the person's change, in their words; the designer draws again
  *   hatch.js mock agree                 the person signed it off: committed, recorded; build may start
+ *   hatch.js validate open|status|go|wait|anyway|drop [--dir d]
+ *                                       the landing page: drawn by the pitcher, put live, sign-ups counted; building
+ *                                       waits for 20 in a week (anyway/drop only once the week is over)
+ *   hatch.js validate drawn --return <json|->   the pitcher's report: checked, the sign-up added, opened
+ *   hatch.js validate change|again --note <text|->   the person's change (again: a new pitch, the week restarts)
  *   hatch.js build open [--dir d | --name n] [--items N|all] [--only bugs|things] [--for <minutes>] [--budget <dollars>]
  *                                       start (or resume) the unattended run: checks, skeleton, GitHub
  *   hatch.js build limits [--item <dollars|off|default>] [--run <dollars|off|default>] [--lanes <n|default>]
@@ -116,6 +121,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const mk = require('./lib/mock');
+const va = require('./lib/validate');
 const ml = require('./lib/ledger');
 const cz = require('./lib/codes');
 const doc = require('./lib/doctor');
@@ -490,6 +496,8 @@ function cmdIdea(argv) {
       events.push(['DECIDE', { type: 'scope', choice: 'agreed', who: 'you' }]);
       spec.rails = sp.railsFor(spec);
       spec.agreed = true;
+      const testFirst = !spec.validate && !(spec.mock && spec.mock.agreed) && !builtBefore(dir);   // a new idea proves people want it first
+      if (testFirst) spec.validate = { goal: va.GOAL, days: va.DAYS };
       events.push(['SPEC', { items: spec.items.length, gates_yes: spec.rails.length, held: spec.open_questions.length }]);
       events.push(['RUN_END', { outcome: 'ok' }]);
       sp.save(dir, spec);
@@ -499,7 +507,7 @@ function cmdIdea(argv) {
       const local = sp.readLocal(dir);
       if (local.dream_run) appendEvents(cd, local.dream_run, events);
       render.main(['digest', '--cohdit', cd, '--run', local.dream_run, '--level', doc.ensureSettings()]);
-      hint('next', 'build');
+      hint('next', va.locked(spec) ? 'validate' : 'build');
       return 0;
     }
     return fail('idea needs one of new, set, change, reopen, show, agree, refuse, terms');
@@ -556,6 +564,11 @@ function cmdMock(argv) {
     const local = sp.readLocal(dir);
     hint('dir', dir);
     if (!spec.agreed) { hint('hint', 'not_agreed'); return 1; }
+    if (va.locked(spec) && !(spec.mock && spec.mock.agreed)) {     // strangers say they want it before a screen is drawn
+      process.stdout.write(validateStop(spec));
+      hint('hint', 'validate_needed');
+      return 1;
+    }
     if (sub === 'open') {
       if (!mockNeeded(dir, spec)) {
         process.stdout.write('The mock-up is signed off. Say "build it" when you\'re ready.\n');
@@ -750,7 +763,7 @@ const land = bd.land;
 // names its model outright from the session's (`build open --model`). The person may move any group (`hatch.js models`).
 const MODEL_ALIASES = ['sonnet', 'opus', 'haiku', 'fable'];
 const MODEL_ROLES = { reviews: ['checker', 'lens-security', 'lens-privacy', 'lens-cost', 'lens-compliance'], runner: ['runner'],
-  builder: ['maker'], tester: ['tester'], advisor: ['advisor'], designer: ['designer'] };
+  builder: ['maker'], tester: ['tester'], advisor: ['advisor'], designer: ['designer', 'pitcher'] };
 const roleOf = (agent) => Object.keys(MODEL_ROLES).find((r) => MODEL_ROLES[r].includes(agent)) || null;
 function sessionModel(dir) {
   try {
@@ -1461,6 +1474,308 @@ function runWant(argv) {
   return out;
 }
 
+// --- validate: strangers say they want it before anything is drawn or built ----------------------------
+
+/** Hand the page to the pitcher: its brief and its instructions beside the spool. */
+function toPitcher(dir, spec, local) {
+  local.validate_before = bd.dirtyPaths(dir).filter((f) => !f.startsWith(va.DIR + '/'))
+    .map((f) => [f, fs.existsSync(path.join(dir, f)) && fs.statSync(path.join(dir, f)).isFile() ? fs.statSync(path.join(dir, f)).mtimeMs : 0]);
+  sp.writeLocal(dir, local);
+  fs.writeFileSync(path.join(ml.spoolDir(dir), 'landing-brief.md'), va.brief(dir, spec, local.validate_notes || [], local.validate_look || null));
+  bd.writeRole(dir, 'pitcher');
+  hint('brief', path.join(ml.spoolDir(dir), 'landing-brief.md'));
+  hint('roles', ml.spoolDir(dir));
+  hintModel(dir, ['pitcher']);
+  hint('next', 'pitcher');
+}
+
+function validateAgain(dir, local, why) {
+  local.validate_contract = (local.validate_contract || 0) + 1;
+  sp.writeLocal(dir, local);
+  process.stderr.write('hatch: ' + why + '\n');
+  if (local.validate_contract < 2) { hint('hint', 'reask'); return 64; }
+  local.validate_contract = 0;
+  sp.writeLocal(dir, local);
+  process.stdout.write('I couldn\'t get the page right this time. Say "make my landing page" to have another go.\n');
+  hint('hint', 'validate_failed');
+  hint('next', 'none');
+  return 1;
+}
+
+/** A short run of its own for one decision about the test (met, anyway, dropped), so the ledger keeps it. */
+function validateDecision(dir, state, extra, decide) {
+  const cd = sp.cohditDir(dir);
+  const run = newRunId(path.join(cd, 'ledger', 'runs'), ml.utcNow());
+  const ev = [['RUN_START', runStart('validate')], ['VALIDATE', Object.assign({ state }, extra || {})]];
+  if (decide) ev.push(['DECIDE', { type: 'validate', choice: decide, who: 'you' }]);
+  ev.push(['RUN_END', { outcome: 'ok' }]);
+  appendEvents(cd, run, ev);
+}
+
+/** Every sign-up the live page saved, newest first, downloaded once into .cohdit/signups/ (never committed). */
+function pullSignups(run, dir, v, scope) {
+  const into = path.join(sp.cohditDir(dir), 'signups');
+  const ls = sh.vc(run, sh.scoped(['blob', 'list', '--prefix', va.SIGNUP_PREFIX, '--limit', '1000', '--json'], scope), { cwd: va.root(dir), timeout: bd.NET_MS });
+  const lv = sh.vc(run, sh.scoped(['blob', 'list', '--prefix', va.VISIT_PREFIX, '--limit', '1000', '--json'], scope), { cwd: va.root(dir), timeout: bd.NET_MS });
+  if (ls.code !== 0) return null;
+  const names = va.blobNames(ls.out).concat(lv.code === 0 ? va.blobNames(lv.out) : []);
+  fs.mkdirSync(into, { recursive: true });
+  for (const n of names.filter((x) => x.startsWith(va.SIGNUP_PREFIX))) {
+    const file = path.join(into, path.basename(n));
+    if (fs.existsSync(file)) continue;
+    sh.vc(run, sh.scoped(['blob', 'get', n, '--access', 'private', '--output', file], scope), { cwd: va.root(dir), timeout: bd.NET_MS });
+  }
+  const rows = [];
+  const seen = new Set();
+  for (const f of fs.readdirSync(into).sort()) {
+    const r = ml.readJson(path.join(into, f), null);
+    if (!r || !r.email || seen.has(r.email)) continue;
+    seen.add(r.email);
+    rows.push(r);
+  }
+  const csv = ['email,signed_up,why'].concat(rows.map((r) => [r.email, r.at, r.why || ''].map((x) => '"' + String(x).replace(/"/g, '""') + '"').join(',')));
+  fs.writeFileSync(path.join(sp.cohditDir(dir), 'signups.csv'), csv.join('\n') + '\n');
+  return { names, rows: rows.sort((a, b) => String(b.at).localeCompare(String(a.at))) };
+}
+
+/** .cohdit/signups* are people's emails: never committed. */
+function ignoreSignups(dir) {
+  const gi = path.join(dir, '.gitignore');
+  const have = fs.existsSync(gi) ? fs.readFileSync(gi, 'utf8') : '';
+  const want = ['.cohdit/signups/', '.cohdit/signups.csv'].filter((l) => !have.split('\n').includes(l));
+  if (want.length) fs.writeFileSync(gi, have + (have && !have.endsWith('\n') ? '\n' : '') + want.join('\n') + '\n');
+}
+
+/** What the person reads when the test is not passed yet. */
+function validateStop(spec) {
+  const v = spec.validate;
+  if (v.dropped) return 'You put this idea aside after its landing page. Say "change the page" to try it again.\n';
+  if (!v.live) return 'Before I draw or build anything, ' + v.goal + ' people who aren\'t you need to say they want it. Say "make my landing page".\n';
+  return 'Your landing page needs ' + v.goal + ' sign-ups before I build. Say "how\'s my page doing" to see where it stands.\n';
+}
+
+function cmdValidate(argv) {
+  const sub = argv[0];
+  const rest = argv.slice(1);
+  try {
+    const dir = sp.findProject(opt(rest, '--dir'), process.cwd());
+    const cd = sp.cohditDir(dir);
+    const spec = sp.load(dir);
+    const local = sp.readLocal(dir);
+    const cfg = bd.readCfg(dir);
+    const scope = (cfg.hosting || {}).scope || null;
+    hint('dir', dir);
+    if (!spec.agreed) { hint('hint', 'not_agreed'); return 1; }
+    const v = spec.validate;
+    if (!v) {                                                     // agreed before this step existed: never stopped for it
+      process.stdout.write('This idea was agreed before landing pages; nothing to test. Say "show me the mock-up".\n');
+      hint('next', 'mock');
+      return 0;
+    }
+    if (v.met || v.anyway) {
+      if (sub === 'status' && v.live) { /* fall through: they may still want the numbers */ } else {
+        process.stdout.write(v.met ? 'Your page did its job: ' + v.met.signups + ' people signed up. Say "show me the mock-up".\n' : 'You chose to build without the sign-ups. Say "show me the mock-up".\n');
+        hint('next', 'mock');
+        return 0;
+      }
+    }
+    if (sub === 'open' || sub === 'again') {
+      if (v.live && sub === 'open') return cmdValidate(['status'].concat(rest));
+      if (sub === 'again') {                                      // a new pitch: the week starts again when it is live
+        const n = opt(rest, '--note');
+        const note = (n === '-' ? fs.readFileSync(0, 'utf8') : String(n || '')).replace(/\s+/g, ' ').trim();
+        if (v.live) v.last = { signups: v.count || 0, visits: v.visits || 0 };
+        v.live = null;
+        delete v.dropped;
+        v.round = (v.round || 0) + 1;
+        sp.save(dir, spec);
+        local.validate_notes = note ? [note.slice(0, 1500)] : [];
+        local.validate_done = true;
+      }
+      if (!local.validate_run || local.validate_done) {
+        const run = newRunId(path.join(cd, 'ledger', 'runs'), ml.utcNow());
+        appendEvents(cd, run, [['RUN_START', runStart('validate')], ['VALIDATE', { state: 'drawing' }]]);
+        Object.assign(local, { validate_run: run, validate_done: false, validate_contract: 0, validate_drawn: false });
+        if (sub === 'open') local.validate_notes = [];
+        sp.writeLocal(dir, local);
+      }
+      if (local.validate_drawn && va.exists(dir)) {
+        process.stdout.write('Your landing page is at ' + va.url(dir) + '\nTell me anything to change, or say "put it live".\n');
+        hint('next', 'person');
+        return 0;
+      }
+      toPitcher(dir, spec, local);
+      return 0;
+    }
+    if (sub === 'status') {
+      if (!v.live) {
+        process.stdout.write(va.exists(dir) && local.validate_drawn ? 'Your page is not live yet. Say "put it live" when it is right.\n' : 'There is no landing page yet. Say "make my landing page".\n');
+        hint('next', va.exists(dir) ? 'person' : 'pitcher');
+        return 0;
+      }
+      const run = doc.runner();
+      const got = pullSignups(run, dir, v, scope);
+      if (!got) { process.stdout.write('I couldn\'t reach your hosting to count sign-ups. Try again in a minute.\n'); hint('hint', 'offline'); return 1; }
+      const t = va.tally(got.names, v.live.at, v.days);
+      const w = va.windowOf(v.live.at, v.days, ml.utcNow());
+      v.count = t.signups; v.visits = t.visits;
+      const out = ['Your page: ' + v.live.url, ''].concat(va.standing(v, t, w));
+      const said = got.rows.filter((r) => r.why).slice(0, 5);
+      if (said.length) { out.push('', 'What they said they\'d use it for:'); for (const r of said) out.push('  "' + r.why.replace(/\s+/g, ' ').slice(0, 200) + '"'); }
+      if (got.rows.length) out.push('', 'Their emails are in ' + path.join(cd, 'signups.csv') + ' (kept on this computer only). They asked to hear when it is ready: that is your first launch list.');
+      if (t.signups >= v.goal) {
+        v.met = { at: ml.utcNow(), signups: t.signups, visits: t.visits };
+        sp.save(dir, spec);
+        validateDecision(dir, 'met', { signups: t.signups, visits: t.visits });
+        out.push('', 'That\'s the evidence: ' + t.signups + ' people want this. Next I draw every screen so you see it before I build it. Say "show me the mock-up".');
+        process.stdout.write(out.join('\n') + '\n');
+        hint('next', 'mock');
+        return 0;
+      }
+      sp.save(dir, spec);
+      if (w.over) {
+        out.push('', 'The week is over and ' + v.goal + ' people did not sign up. That is worth knowing before you spend weeks building. Three ways on:',
+          '  - "change the page": a new pitch (tell me what to change, or I try another angle); the week starts again when it is live.',
+          '  - "build it anyway": I build without the evidence. That choice is recorded and stays on the idea.',
+          '  - "drop this idea": it is put aside; your page and sign-ups stay where they are.');
+        hint('next', 'choose');
+      } else {
+        hint('next', 'wait');
+      }
+      process.stdout.write(out.join('\n') + '\n');
+      return 0;
+    }
+    if (sub === 'anyway') {
+      if (!v.live) { process.stdout.write('Put the page live first. The choice to build without sign-ups comes only after a week of trying.\n'); hint('hint', 'not_live'); return 1; }
+      const w = va.windowOf(v.live.at, v.days, ml.utcNow());
+      if (!w.over) { process.stdout.write('The page has ' + w.left + ' day' + (w.left === 1 ? '' : 's') + ' left to find ' + v.goal + ' people. Building without them is a choice for after ' + va.dateWords(w.ends) + '. Say "how\'s my page doing" any time.\n'); hint('hint', 'too_soon'); return 1; }
+      v.anyway = { at: ml.utcNow(), signups: v.count || 0, visits: v.visits || 0 };
+      sp.save(dir, spec);
+      validateDecision(dir, 'anyway', { signups: v.count || 0, visits: v.visits || 0 }, 'build_anyway');
+      process.stdout.write('Recorded: you chose to build with ' + (v.count || 0) + ' of ' + v.goal + ' sign-ups. Say "show me the mock-up".\n');
+      hint('next', 'mock');
+      return 0;
+    }
+    if (sub === 'drop') {
+      v.dropped = { at: ml.utcNow(), signups: v.count || 0, visits: v.visits || 0 };
+      sp.save(dir, spec);
+      validateDecision(dir, 'dropped', { signups: v.count || 0, visits: v.visits || 0 }, 'drop');
+      process.stdout.write('Put aside. Nothing was built, so nothing was wasted. Your page stays up until you take it down in your hosting; say "I have an idea" for the next one.\n');
+      hint('next', 'none');
+      return 0;
+    }
+    if (!local.validate_run) return fail('no landing page started here; call validate open first');
+    const run = local.validate_run;
+    if (sub === 'drawn') {
+      let r;
+      try { r = va.pitcherReturn(readReturn(rest)); } catch (e) {
+        if (!(e instanceof va.Invalid)) throw e;
+        return validateAgain(dir, local, e.message);
+      }
+      const before = new Map(local.validate_before || []);
+      const mtime = (f) => (fs.existsSync(path.join(dir, f)) && fs.statSync(path.join(dir, f)).isFile() ? fs.statSync(path.join(dir, f)).mtimeMs : 0);
+      const stray = bd.dirtyPaths(dir).filter((f) => !f.startsWith(va.DIR + '/') && (!before.has(f) || before.get(f) !== mtime(f)));
+      if (stray.length) {
+        for (const f of stray) {
+          if (before.has(f) || bd.git(['ls-files', '--error-unmatch', '--', f], dir, false) !== null) bd.git(['checkout', '-q', 'HEAD', '--', f], dir, false);
+          else fs.rmSync(path.join(dir, f), { force: true, recursive: true });
+        }
+        return validateAgain(dir, local, 'write only under ' + va.DIR + '/; these were thrown away: ' + stray.slice(0, 8).join(', '));
+      }
+      const problems = va.lint(dir);
+      if (problems.length) return validateAgain(dir, local, problems.join('; '));
+      va.scaffold(dir);
+      Object.assign(local, { validate_look: r.look, validate_drawn: true, validate_contract: 0, validate_who: r.who, validate_headline: r.headline });
+      sp.writeLocal(dir, local);
+      appendEvents(cd, run, [['VALIDATE', { state: 'drawn' }]]);
+      if (!process.env.COHDIT_PROBES) tools.openUrl(va.url(dir));
+      process.stdout.write('"' + r.headline + '"\n' + r.look + '\n\nYour landing page is open in your browser: ' + va.url(dir) + '\n'
+        + 'This is what strangers will see. Tell me anything to change, or say "put it live".\n');
+      hint('next', 'person');
+      return 0;
+    }
+    if (sub === 'change') {
+      const n = opt(rest, '--note');
+      const note = (n === '-' ? fs.readFileSync(0, 'utf8') : String(n || '')).replace(/\s+/g, ' ').trim();
+      if (!note) return fail('change needs --note <what to change, in their words>');
+      local.validate_notes = (local.validate_notes || []).concat([note.slice(0, 1500)]);
+      local.validate_drawn = false;
+      sp.writeLocal(dir, local);
+      appendEvents(cd, run, [['VALIDATE', { state: 'changed' }]]);
+      toPitcher(dir, spec, local);
+      return 0;
+    }
+    if (sub === 'go' || sub === 'wait') {
+      if (!local.validate_drawn || !va.exists(dir)) { hint('hint', 'not_drawn'); return fail('there is no landing page to put live'); }
+      const problems = va.lint(dir);
+      if (problems.length) { hint('hint', 'not_drawn'); return fail(problems.join('; ')); }
+      const prun = doc.runner();
+      const c = cfg.connectors && cfg.connectors.vercel || {};
+      let p = local.validate_deploy || null;
+      if (sub === 'go' && !p) {
+        if (doc.probe('vercel', prun) !== 'ok') { process.stdout.write('I can\'t reach your hosting from here. Check you\'re online, then say "put it live" again.\n'); hint('hint', 'offline'); return 1; }
+        if (doc.probe('vercel_auth', prun) !== 'ok') { process.stdout.write('You\'re not signed in to your hosting on this computer. Say "set me up" and I\'ll sign you in, then "put it live".\n'); hint('hint', 'no_auth'); return 1; }
+        ignoreSignups(dir);
+        va.scaffold(dir);
+        let name = c.landing;
+        if (!name) {
+          const base = (spec.slug || 'idea').slice(0, 40) + '-landing';
+          name = sh.freeName(base, sh.takenNames(prun, base, scope));
+          sh.record(dir, cfg, { landing: name });
+        }
+        if (!sh.link(prun, va.root(dir), name, scope)) { process.stdout.write('Your hosting would not make a place for the page. Say "put it live" to try again.\n'); hint('hint', 'connector'); return 1; }
+        if (!c.landing_store) {
+          const store = name + '-signups';
+          const s = sh.vc(prun, sh.scoped(['blob', 'create-store', store, '--access', 'private', '--yes'], scope), { cwd: va.root(dir), timeout: bd.NET_MS });
+          if (s.code !== 0 && !/exist/i.test(s.err + s.out)) { process.stderr.write('hatch: ' + sh.tail(s.err + '\n' + s.out) + '\n'); process.stdout.write('Your hosting would not make the private store the sign-ups go in. Say "put it live" to try again.\n'); hint('hint', 'connector'); return 1; }
+          sh.record(dir, bd.readCfg(dir), { landing_store: store });
+        }
+        const d = sh.deploy(prun, va.root(dir), name, scope);
+        if (!d.ok) { process.stderr.write('hatch: ' + d.message + '\n'); process.stdout.write('Putting the page live didn\'t work. Say "put it live" to try again.\n'); hint('hint', 'connector'); return 1; }
+        p = { url: d.url, prod: d.prod, name, started: ml.utcNow() };
+        local.validate_deploy = p;
+        sp.writeLocal(dir, local);
+      }
+      if (!p) return fail('nothing is going live; say "put it live" first');
+      const insp = sh.wait(prun, p.url, scope);
+      if (insp.state === 'building') { hint('next', 'wait'); process.stdout.write('Still going live; a minute.\n'); return 3; }
+      delete local.validate_deploy;
+      if (insp.state !== 'ready') {
+        sp.writeLocal(dir, local);
+        process.stderr.write('hatch: ' + sh.buildLog(prun, p.url, scope) + '\n');
+        process.stdout.write('Putting the page live didn\'t work. Say "put it live" to try again.\n');
+        hint('hint', 'deploy_failed');
+        return 1;
+      }
+      const live = sh.productionUrl(prun, p.name, scope, insp, p.prod);
+      v.live = { at: ml.utcNow(), url: live };
+      sp.save(dir, spec);
+      sh.record(dir, bd.readCfg(dir), { landing_url: live });
+      local.validate_done = true;
+      sp.writeLocal(dir, local);
+      appendEvents(cd, run, [['VALIDATE', { state: 'live', url: live }], ['DECIDE', { type: 'validate', choice: 'live', who: 'you' }], ['RUN_END', { outcome: 'ok' }]]);
+      const w = va.windowOf(v.live.at, v.days, v.live.at);
+      process.stdout.write([
+        'Your page is live: ' + live, '',
+        'Now the test. ' + v.goal + ' people need to sign up by ' + va.dateWords(w.ends) + ' before I build anything.',
+        'Send the link to ' + (local.validate_who || 'the people it is for').replace(/[.\s]+$/, '') + '.',
+        'Send it one by one, with a line of your own ("I\'m thinking of making this. Would you use it?"): a personal message gets far more replies than a post. Friends signing up to be kind tell you nothing; strangers who have the problem do.',
+        '', 'Say "how\'s my page doing" any time to see the count and what people said.',
+      ].join('\n') + '\n');
+      hint('next', 'wait');
+      return 0;
+    }
+    return fail('validate needs one of open, drawn, change, go, wait, status, again, anyway, drop');
+  } catch (e) {
+    if (e instanceof sp.Invalid || e instanceof bd.Invalid) {
+      process.stderr.write('hatch: ' + e.message + '\n');
+      hint('hint', 'invalid');
+      return 64;
+    }
+    throw e;
+  }
+}
+
 function cmdBuild(argv) {
   const session = opt(argv, '--session') || null;             // the hook may add it anywhere after `build`
   const args = stripOpt(argv, '--session');
@@ -1486,6 +1801,12 @@ function cmdBuild(argv) {
         return 5;
       }
       if (!spec.agreed) { hint('dir', dir); hint('hint', 'not_agreed'); return 1; }
+      if (va.locked(spec)) {                                     // nothing is built until strangers said they want it
+        hint('dir', dir);
+        process.stdout.write(validateStop(spec));
+        hint('hint', 'validate_needed');
+        return 1;
+      }
       if (mockNeeded(dir, spec)) {                               // nothing is built until the person signed off what they will see
         hint('dir', dir);
         process.stdout.write('Before I build anything, you see a mock-up of it. Say "show me the mock-up".\n');
@@ -2407,7 +2728,7 @@ function denyDecision(h, projects, home, hatchPath) {
   // Inside one of Hatch's own agents the hook is told which (`agent_type`, e.g. hatch:maker), and holds it to its job:
   // the maker and the runner run this script and nothing else; the maker writes no browser test; the tester writes
   // only its one. The script checks all of this again on the files themselves, whatever the hook was told.
-  const role = /(?:^|:)(maker|runner|tester|designer)$/.exec(String(h.agent_type || ''));
+  const role = /(?:^|:)(maker|runner|tester|designer|pitcher)$/.exec(String(h.agent_type || ''));
   if (role) {
     const who = role[1];
     if (tool === 'Bash' && (who === 'maker' || who === 'runner') && hatchPath && !allowDecision(h, projects, hatchPath)) return 'Hatch: the ' + who + ' runs Hatch\'s own script, one call at a time, and nothing else';
@@ -2419,6 +2740,7 @@ function denyDecision(h, projects, home, hatchPath) {
       if (who === 'tester' && !/\/e2e\/item-\d+\.spec\.ts$/.test(rel)) return 'Hatch: the tester writes one file, e2e/item-NNN.spec.ts, and nothing else';
       if (who === 'runner') return 'Hatch: the runner edits nothing';
       if (who === 'designer' && !/\/mock\/[^/][^]*$/.test(rel)) return 'Hatch: the designer writes the mock-up, under mock/, and nothing else';
+      if (who === 'pitcher' && !/\/landing\/[^/][^]*$/.test(rel)) return 'Hatch: the pitcher writes the landing page, under landing/, and nothing else';
     }
   }
   if (!EDIT_TOOLS.includes(tool) && !READ_TOOLS.includes(tool)) return null;
@@ -2686,6 +3008,12 @@ function cmdStatus(rest) {
     const spec = sp.load(dir), st = bd.itemStatus(dir, spec);
     const left = spec.items.filter((i) => !i.device && st.get(i.id) === 'queued').length;
     const toTry = spec.items.some((i) => st.get(i.id) === 'done');
+    if (va.locked(spec)) {                                       // the landing page's test comes before everything else
+      const v = spec.validate;
+      process.stdout.write(v.live ? 'Landing page: ' + v.live.url + ', ' + (v.count || 0) + ' of ' + v.goal + ' sign-ups when last counted. Say "how\'s my page doing" for the latest.\n' : validateStop(spec));
+      hint('next', 'validate');
+      return 0;
+    }
     hint('next', left ? 'build' : toTry ? 'try' : 'none');
     if (mt.status() === 'on') mt.flush().catch(() => {});   // numbers left from an offline run
     return 0;
@@ -3029,7 +3357,7 @@ function preloadAgents(argv) {
 
 function main(argv) {
   if (NO_DATA.has(argv[0]) || process.env.HATCH_DEV_DIR) return dispatch(argv);
-  const agents = argv[0] === 'build' || argv[0] === 'fix' || argv[0] === 'mock';   // they write the agents' files
+  const agents = argv[0] === 'build' || argv[0] === 'fix' || argv[0] === 'mock' || argv[0] === 'validate';   // they write the agents' files
   return api.preloadData(agents).then(() => preloadAgents(argv)).then(() => dispatch(argv), contentError);
 }
 
@@ -3047,6 +3375,7 @@ function dispatch(argv) {
     case 'idea': return cmdIdea(argv.slice(1));
     case 'build': return cmdBuild(argv.slice(1));
     case 'mock': return cmdMock(argv.slice(1));
+    case 'validate': return cmdValidate(argv.slice(1));
     case 'status': return cmdStatus(argv.slice(1));
     case 'metrics': return cmdMetrics(argv.slice(1));
     case 'scorecard': return cmdScorecard(argv.slice(1));

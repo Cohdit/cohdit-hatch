@@ -102,8 +102,9 @@ test('agree: hosting as Hatch\'s choice, scope, SPEC; nothing about terms is ask
   assert.equal(r.out, [
     'I picked the free place for the app to live. Say "change where it lives" to choose differently.',
     'You settled what is in and what is out.', 'Saved your idea with 3 things to build.'].join('\n'));
-  assert.match(r.err, /^next=build$/m);
+  assert.match(r.err, /^next=validate$/m, 'a new idea proves people want it first');
   const spec = JSON.parse(fs.readFileSync(path.join(dir, '.cohdit', 'spec.json'), 'utf8'));
+  assert.deepEqual(spec.validate, { goal: 20, days: 7 });
   assert.equal(spec.agreed, true);
   assert.deepEqual(spec.rails, ['children']);
   assert.equal(spec.terms_v, undefined, 'the site holds the agreement, not the idea');
