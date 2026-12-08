@@ -12,6 +12,8 @@
   need no email account or web address of your own. The sign-up is saved even if the email cannot be sent.
 - After a week below 20: change the page (the week starts again), build it anyway (recorded on the idea), or drop
   it. Ideas agreed before this version are not stopped.
+- Setup no longer says it can't find Node in the background when Node is reached through a link on your PATH, as
+  common installs do.
 
 ## 0.0.59 — an easier summary after a build (2026-12-06)
 

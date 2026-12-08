@@ -270,3 +270,14 @@ test('the global guard blocks a secret and hands over to the repo\'s own hook', 
   const r = git(['commit', '-q', '-m', 'oops'], false);
   assert.match(r.stderr, /BLOCKED by global git secret guard/);
 });
+
+test('Node counts as found when PATH holds a link to it, not only its own folder', { skip: process.platform === 'win32' }, () => {
+  const os = require('os');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'hatch-nodepath-'));
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'hatch-nodepath-'));
+  fs.symlinkSync(process.execPath, path.join(d, 'node'));
+  assert.equal(doc.nodeOnPath({ PATH: d }), true);
+  assert.equal(doc.nodeOnPath({ PATH: path.dirname(process.execPath) }), true);
+  assert.equal(doc.nodeOnPath({ PATH: empty }), false);
+  fs.rmSync(d, { recursive: true, force: true }); fs.rmSync(empty, { recursive: true, force: true });
+});

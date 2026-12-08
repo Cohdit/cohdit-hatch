@@ -90,9 +90,14 @@ function gitGlobal(key) {
 
 /** Does PATH contain the directory the running node lives in? Hooks run node from PATH. */
 function nodeOnPath(env) {
+  const real = (f) => { try { return fs.realpathSync(f); } catch { return null; } };
+  const self = real(process.execPath) || path.resolve(process.execPath);
   const dir = path.dirname(process.execPath);
   const sep = process.platform === 'win32' ? ';' : ':';
-  return ((env || process.env).PATH || '').split(sep).some((p) => p && path.resolve(p) === path.resolve(dir));
+  const names = process.platform === 'win32' ? ['node.exe', 'node'] : ['node'];
+  // A PATH folder counts when it is this Node's folder, or holds a link to this same Node (a version manager's shim).
+  return ((env || process.env).PATH || '').split(sep).some((p) => p && (path.resolve(p) === path.resolve(dir)
+    || names.some((n) => real(path.join(p, n)) === self)));
 }
 
 function guardInstalled() {
