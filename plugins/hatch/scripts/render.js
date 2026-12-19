@@ -286,6 +286,8 @@ class Ctx {
     // An item's status is what the ledger says happened to it (one rule, lib/ledger.js itemStatus);
     // spec.json holds none.
     this.derived = ml.itemStatus(this.recs, this.spec.items || [], this.now);
+    // The person's own time: each computer's lines, and this one's not yet flushed (beside the spool).
+    this.personRecs = person.read(this.cohdit, a.spool ? path.join(path.dirname(a.spool), person.FILE) : person.spoolOf(this.cohdit));
     // On a Claude plan: the weekly limit's readings and its rate per unit of work (lib/limits.js). Without them every
     // view reads as before, in tokens and list prices.
     this.week = lim.readings();
@@ -1166,7 +1168,28 @@ function score(c, since, until, only) {
       waiting: waiting.length, asked, defaulted,
       said_chars: said, said_words_per_run: runs.size ? Math.round(said / CHARS_PER_WORD / runs.size) : null,
     },
+    // The person's own time (lib/person.js), over the same window: null until a hook has recorded a message.
+    person: person.summary(c.personRecs || [], only && starts.get(only) ? starts.get(only) : since, until, nDone),
   };
+}
+
+/** The person's time as one line, at each level. Nothing when nothing was measured. */
+function personLines(c, p) {
+  if (!p) return [];
+  const mins = Math.round(p.minutes), each = p.minutes_per_done === null ? null : Math.round(p.minutes_per_done);
+  const waited = p.waited_h >= 1 ? Math.round(p.waited_h) + ' hours' : Math.round(p.waited_h * 60) + ' minutes';
+  if (c.level === 'plain') {
+    return ['Your time: about ' + plural(mins, 'minute') + (each !== null ? ', ' + each + ' a finished thing' : '') + '. '
+      + p.nudges + ' of your ' + plural(p.messages, 'message') + ' only kept it going.'];
+  }
+  if (c.level === 'product') {
+    return ['Your time: ' + mins + ' min' + (each !== null ? ', ' + each + ' per item' : '') + '; ' + p.nudges + ' of ' + plural(p.messages, 'message')
+      + ' were nudges; waited on you ' + waited + '.'];
+  }
+  const by = Object.keys(p.by_run).map((k) => k + ' ' + p.by_run[k]).join(' · ');
+  return ['9 your time              ' + p.minutes + ' min' + (p.minutes_per_done !== null ? ' · ' + p.minutes_per_done + ' per done item' : '')
+    + ' · ' + plural(p.messages, 'message') + ' · nudges ' + p.nudges + ' (' + pct(p.nudge_share) + '; target 0)'
+    + ' · waited on you ' + p.waited_h + 'h' + (p.waited_median_h !== null ? ' (median ' + p.waited_median_h + 'h)' : '') + (by ? '  (' + by + ')' : '')];
 }
 
 /** What the built app sends for its list screens, as the makers measured it (notes/<item>.measured.json). */
@@ -1203,6 +1226,7 @@ function viewScore(c, a) {
     } else {
       out.push('Nothing finished yet. Claude has used about ' + words(k.total) + ' tokens so far (' + c.est(e.total_usd) + ').');
     }
+    out.push(...personLines(c, s.person));
     out.push(t.trusted ? 'These numbers are complete.' : 'These numbers are incomplete: ' + t.reasons_plain.join('; ') + '.');
     return out;
   }
@@ -1215,6 +1239,7 @@ function viewScore(c, a) {
       out.push('No items done yet; ' + ml.fmtTokens(k.total) + ' tokens so far ' + c.est(e.total_usd) + '.');
     }
     out.push('Review: ' + rv.must_fix + ' must-fix across ' + plural(rv.dispatches, 'review') + '. Questions for you: ' + o.asked + ' asked, ' + o.defaulted + ' defaulted, ' + o.waiting + ' open.');
+    out.push(...personLines(c, s.person));
     out.push(t.trusted ? 'Measurements complete.' : 'Measurements incomplete: ' + t.reasons_plain.join('; ') + '.');
     return out;
   }
@@ -1242,6 +1267,7 @@ function viewScore(c, a) {
   out.push('6 tokens per shared link ' + ml.fmtTokens(k.per_shared) + (k.per_shared === null ? '' : '  ' + c.est(e.per_shared_usd)));
   out.push('7 said to you            ' + (o.said_words_per_run === null ? 'n/a' : '≈' + o.said_words_per_run + ' words/run') + '  (' + o.said_chars + ' chars)');
   out.push(...speedLines(c));
+  out.push(...personLines(c, s.person));
   out.push('-- digest: ' + ml.fmtTokens(k.per_done) + ' tokens/item ' + c.est(e.per_done_usd) + ' · orchestrator ' + pct(s.orchestrator_share) + ' · first-pass ' + pct(r.first_pass_rate) + ' · ' + qpi + ' questions/item');
   return out;
 }
@@ -1249,6 +1275,7 @@ function viewScore(c, a) {
 // --- the idea, read back from its draft ------------------------------------------------------------
 
 const sp = require('./lib/spec');
+const person = require('./lib/person');
 
 /** spec view: the interview's read-back (default) or, with --partial, the one-line shape so far.
  *  Everything comes from <cohdit>/spec.json and the data files; the model adds nothing. */

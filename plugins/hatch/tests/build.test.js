@@ -1072,18 +1072,18 @@ test('retry: a thing stopped twice running for the same reason stays aside until
   const h = home();
   const dir = agreedIdea(h, 'Stuck', ITEMS.slice(0, 1));
   const stop = '{"verdict":"blocked","blocked":{"reason":"dependency","text":"It needs ten years of prices, and there are none."},"findings":[]}';
-  const stopOnce = () => { B(h, dir, ['open']); B(h, dir, ['next']); B(h, dir, ['built', 'ITEM-001', '--return', stop]); B(h, dir, ['close']); B(h, dir, ['open']); };
+  const stopOnce = () => { B(h, dir, ['open']); B(h, dir, ['next']); B(h, dir, ['built', 'ITEM-001', '--return', stop]); B(h, dir, ['close']); return B(h, dir, ['open']); };
   stopOnce();
   assert.equal(hintOf(B(h, dir, ['retry']), 'retried'), 'ITEM-001', 'once: a fresh builder may get past it');
   B(h, dir, ['close']);
-  stopOnce();
-  const again = B(h, dir, ['retry']);
-  assert.equal(hintOf(again, 'still_stuck'), 'ITEM-001', 'the same wall twice and nothing changed: not a third time');
-  assert.equal(hintOf(again, 'hint'), 'still_stuck');
+  const shut = stopOnce();
+  assert.equal(hintOf(shut, 'hint'), 'nothing_can_move', 'the same wall twice and nothing changed: no run is opened for it');
+  assert.match(shut.out, /Set aside \(1\):\n  Letter grid/, 'and the person is shown what is set aside');
   const file = path.join(dir, '.cohdit', 'spec.json');
   const spec = JSON.parse(fs.readFileSync(file, 'utf8'));
   spec.items[0].criteria.push('Uses the prices the person adds.');   // the person answered: the idea changed
   fs.writeFileSync(file, JSON.stringify(spec, null, 1) + '\n');
+  assert.equal(B(h, dir, ['open']).code, 0, 'a run opens again');
   assert.equal(hintOf(B(h, dir, ['retry']), 'retried'), 'ITEM-001');
 });
 
@@ -1312,4 +1312,25 @@ test('a push the shared copy turns away for good is told from a race: its reason
   assert.match(bd.refusal('remote: Permission to me/app.git denied to other.\nfatal: unable to access: The requested URL returned error: 403'), /may not change this project/);
   assert.equal(bd.refusal(' ! [rejected]        main -> main (stale info)'), null, 'someone else got there first: trying again helps');
   assert.equal(bd.refusal('fatal: unable to access: Could not resolve host: github.com'), null, 'the network: another day');
+});
+
+test('open starts no run when everything left waits on the person, and --retry puts an answered thing back', () => {
+  const h = home();
+  const dir = agreedIdea(h, 'Count', ITEMS.slice(0, 1));
+  B(h, dir, ['open']);
+  B(h, dir, ['next']);
+  B(h, dir, ['built', 'ITEM-001', '--return', '{"verdict":"blocked","blocked":{"reason":"ambiguous","text":"Which voice: the letter name or its sound?"},"findings":[]}']);
+  B(h, dir, ['close']);
+  const runs = () => fs.readdirSync(path.join(dir, '.cohdit', 'ledger', 'runs')).length;
+  const before = runs();
+  const o = B(h, dir, ['open', '--items', 'all']);
+  assert.equal(o.code, 1, 'no run for nothing');
+  assert.equal(hintOf(o, 'hint'), 'nothing_can_move');
+  assert.match(o.out, /Which voice: the letter name or its sound\?/, 'it says what it waits on');
+  assert.equal(runs(), before, 'no run was opened');
+  assert.equal(bdl.active(dir), null);
+  const again = B(h, dir, ['open', '--items', 'all', '--retry', 'ITEM-001']);   // they answered: it goes back with the run
+  assert.equal(again.code, 0, again.err);
+  assert.equal(hintOf(again, 'retried'), 'ITEM-001');
+  assert.equal(hintOf(B(h, dir, ['next']), 'item'), 'ITEM-001');
 });

@@ -38,7 +38,7 @@
  *                                       waits for 20 in a week (anyway/drop only once the week is over)
  *   hatch.js validate drawn --return <json|->   the pitcher's report: checked, the sign-up added, opened
  *   hatch.js validate change|again --note <text|->   the person's change (again: a new pitch, the week restarts)
- *   hatch.js build open [--dir d | --name n] [--items N|all] [--only bugs|things] [--for <minutes>] [--budget <dollars>]
+ *   hatch.js build open [--dir d | --name n] [--items N|all] [--only bugs|things] [--for <minutes>] [--budget <dollars>] [--retry ITEM-NNN,…]
  *                                       start (or resume) the unattended run: checks, skeleton, GitHub
  *   hatch.js build limits [--item <dollars|off|default>] [--run <dollars|off|default>] [--lanes <n|default>]
  *                                      show or change the cost limits and how many things are built at once
@@ -908,6 +908,20 @@ function stillStuck(dir, it, all) {
   if (changedSince(dir, it, all, last)) return false;
   if (last.f.reason === 'ambiguous') return true;
   return !!(prev && prev.f.reason === last.f.reason);
+}
+
+/** Is everything that is left waiting on the person? True when nothing is ready to pick, no other computer is
+ *  building, and every thing set aside is still stuck (a question for them, or stopped twice the same way with nothing
+ *  changed since). A run opened then finds nothing and closes (19 of 54 measured runs finished nothing), and they are
+ *  no nearer knowing what to do. False when nothing is set aside at all: a finished list opens as it always did. */
+function allWaiting(dir, spec, want) {
+  const st = bd.itemStatus(dir, spec);
+  if (bd.candidates(dir, spec, st).some((i) => bd.wanted(want, i))) return false;
+  if (spec.items.some((i) => st.get(i.id) === 'building')) return false;
+  const aside = spec.items.filter((i) => st.get(i.id) === 'blocked');
+  if (!aside.length) return false;
+  const all = bd.allRecords(dir);
+  return aside.every((it) => stillStuck(dir, it, all));
 }
 
 /** "Build all" means all: each thing set aside for a reason a fresh attempt may get past goes back on the list, with
@@ -1827,7 +1841,7 @@ function cmdBuild(argv) {
   const args = stripOpt(argv, '--session');
   const sub = args[0];
   const rest = args.slice(1);
-  const VALUED = ['--dir', '--name', '--return', '--agent', '-m', '--items', '--only', '--for', '--budget', '--item', '--run', '--model'];
+  const VALUED = ['--dir', '--name', '--return', '--agent', '-m', '--items', '--only', '--for', '--budget', '--item', '--run', '--model', '--retry'];
   try {
     let dir = buildDir(rest);
     let lvl = bd.level(dir);
@@ -1897,12 +1911,20 @@ function cmdBuild(argv) {
         return 1;
       }
       const cfg = bd.readCfg(dir);
+      // `--retry ITEM-003,ITEM-007`: the person settled what these waited on, so they go back on the list with the run.
+      const again = String(opt(rest, '--retry') || '').split(',').map((s) => s.trim()).filter((id) => ml.ITEM_RE.test(id) && bd.itemStatus(dir, spec).get(id) === 'blocked');
       if (cur) {
         if (session) cur.session = session;
         bd.saveActive(dir, cur);
         hint('hint', 'resumed');
       } else {
         if (!openItems.length) bd.toMain(dir);
+        if (born && !openItems.length && spec.items.length && !again.length && allWaiting(dir, spec, want)) {   // no run for nothing: say what it waits on
+          render.main(['status', '--cohdit', sp.cohditDir(dir), '--level', lvl]);
+          hint('hint', 'nothing_can_move');
+          hint('next', 'none');
+          return 1;
+        }
         const run = bd.newRunId(dir);
         cur = { run, started: ml.utcNow(), skill: 'build', session, base: bd.headSha(dir, 'HEAD'), open: {}, picked: [] };
         bd.saveActive(dir, cur);
@@ -1925,6 +1947,15 @@ function cmdBuild(argv) {
       if (want && want.items === null && !cur.lead) {           // "build all": everything, set-aside things too, said before they go
         const back = retryAll(dir, cur, spec, lvl);
         process.stdout.write(beforeYouGo(dir, spec, cfg, back));
+      }
+      if (again.length && !cur.lead) {
+        const all = bd.allRecords(dir);
+        for (const id of again) {
+          const last = all.filter((r) => r.c === 'BLOCKED' && r.i === id).sort((x, y) => (x.ts < y.ts ? -1 : 1)).pop();
+          const why = (last && last.f && last.f.blob && ml.readBlob(sp.cohditDir(dir), last.f.blob, dir)) || 'it was set aside';
+          say(dir, bd.emit(dir, cur.run, [['TRY_RESULT', { result: 'fail', blob: bd.blob(dir, bd.TRIED_AGAIN + String(why).trim().slice(0, 1500)) }, id]]), lvl);
+        }
+        hint('retried', again.join(','));
       }
       bd.setPointer(dir, cur.run, session);
       if (bd.scaffold(dir, spec, cfg)) hint('hint', 'scaffolded');

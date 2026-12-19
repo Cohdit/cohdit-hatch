@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.61 — a build keeps going, and Hatch counts your time (2026-12-20)
+
+- "Build it" builds the whole list, not the next ten. Say a number ("build 3") to build fewer.
+- A build no longer stops part-way and waits for you to say "continue". It ends when everything is built, or when
+  everything left needs you.
+- When everything left needs you, Hatch says what it is waiting on. It no longer starts a build that can finish nothing.
+- Answer what a thing was waiting on and the build starts again with it. Add to your idea and it is built. Finish
+  trying and what you found is fixed. You no longer say "build it" or "fix the bugs" for these.
+- The scorecard shows your own time: your minutes, minutes for each finished thing, how many of your messages only
+  kept the build going, and how long the work waited on you.
+- To count that, Hatch notes when you send a message and how long it is. It never keeps what you wrote. The notes
+  stay in your project, beside the build history.
+
 ## 0.0.60 — prove people want it before it is built (2026-12-07)
 
 - A new step between the interview and the mock-up: "make my landing page". Hatch writes one page that pitches the

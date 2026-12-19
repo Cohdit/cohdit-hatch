@@ -20,6 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const ml = require('./lib/ledger');
+const person = require('./lib/person');
 const api = require('./lib/api');
 const cz = require('./lib/codes');
 
@@ -241,6 +242,7 @@ function cmdFlush(argv, root, cwd) {
     }
   }
   if (moved) process.stdout.write('moved ' + moved + ' blob(s) → ' + posix(path.relative(root, bdst)) + '\n');
+  person.flush(cwd, cohditDir(root));                  // the person's time travels with the ledger
   const cur = ml.activeRun(cwd);
   if (cur && recs.some((r) => r.c === 'RUN_END' && r.r === cur.run)) ml.clearActiveRun(cwd);
   if (prune) pruneLedger(root);

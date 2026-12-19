@@ -149,6 +149,7 @@ function flush(dir, run) {
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     if (!fs.existsSync(dst)) fs.copyFileSync(src, dst);
   }
+  try { require('./person').flush(dir, cohditDir(dir)); } catch (e) { ml.logError('person: ' + String(e && e.message || e), dir); }   // the person's time travels with the ledger
   return n;
 }
 

@@ -15,6 +15,12 @@
  *   conversation before the run is never charged to it. The run is found in the session's folder, else in the project
  *   <home>/.cohdit/active.json points at, so a build started from any folder is still measured.
  *
+ * - Stop — while a build this session opened is not closed, the stop is refused and Claude is told to carry on
+ *   (keepGoing): the script ends a run, never the model running out of words.
+ * - UserPromptSubmit and Stop — the person's own time (lib/person.js): when they sent a message and when Claude
+ *   finished its turn, for the project the session is in. The message's words are never kept. Needs no run and no
+ *   content, and prints nothing: what a UserPromptSubmit hook prints is added to the conversation.
+ *
  * Records only for the run's own session: the start call binds the active run to the session_id
  * the hook sees. Never blocks and never fails the session — every error goes to errors.log in the
  * spool and the hook exits 0.
@@ -23,6 +29,7 @@ const fs = require('fs');
 const path = require('path');
 const ml = require('./lib/ledger');
 const api = require('./lib/api');
+const person = require('./lib/person');
 
 const MARKS = /(?:ledger|step|hatch)\.js\b/;
 const MIDWAY = /hatch\.js["']?\s+build\s+(?:verify|commit)\b/;
@@ -100,9 +107,54 @@ function orchestrator(h, cwd, cur, command) {
   ml.checkpoint(key, cwd, lastTs);
 }
 
+const STOP_REFUSALS = 2;     // in a row, with no call to the script between them; then the stop is let through
+
+/** A build this session opened and has not closed: Claude may not end its turn on it. A run is over when the script
+ *  says so (`build close`), never when the model runs out of things to say; the person otherwise has to come back and
+ *  type "continue" (measured: a median of two hours each time). Returns why the stop is refused, or null to let it be.
+ *  Bounded: every call to the script moves the run's heartbeat, and after STOP_REFUSALS refusals with no call between
+ *  them the stop goes through, so a run that cannot move never holds the session. COHDIT_NO_STOP_GUARD=1 turns it off. */
+/** Helpers this session started that have not finished: Claude ends its turn to wait for them and is called back
+ *  when one reports. That is work going on, not a stop. An entry with no status counts as still at work. */
+function atWork(h) {
+  const tasks = Array.isArray(h.background_tasks) ? h.background_tasks : [];
+  return tasks.some((t) => !t || typeof t !== 'object' || !/^(completed|done|failed|cancell?ed|killed|stopped|error)$/i.test(String(t.status || t.state || '')));
+}
+
+function keepGoing(h) {
+  if (h.hook_event_name !== 'Stop' || !h.session_id || process.env.COHDIT_NO_STOP_GUARD) return null;
+  if (atWork(h)) return null;
+  const dir = pointedDir(h.session_id) || h.cwd;
+  const cur = activeAt(dir);
+  if (!cur || cur.skill !== 'build' || cur.lead || cur.session !== h.session_id) return null;
+  const guard = path.join(ml.spoolDir(dir), 'stop-guard.json');
+  const mark = cur.run + '|' + (cur.beat || '');
+  const was = ml.readJson(guard, {});
+  const n = was.mark === mark ? (was.n || 0) + 1 : 1;
+  if (n > STOP_REFUSALS) return null;
+  fs.writeFileSync(guard, JSON.stringify({ mark, n }));
+  if (cur.stop) return 'Hatch: this build run has stopped (' + cur.stop + ') and is not closed. Call `build close` in ' + dir + ' now and print its digest.';
+  return 'Hatch: the build run in ' + dir + ' is still open' + (Object.keys(cur.open || {}).length ? ', with a thing part-built' : '')
+    + '. Do not end your turn here. Carry on with the build skill\'s loop: dispatch a runner for every lane that has none at work and read each one\'s last line.'
+    + ' Only if the person asked you to stop, or nothing can move without them: call `build close` and print its digest.';
+}
+
+/** The person's time: one line a message and one a finished turn, for the Hatch project this session is in.
+ *  Returns what the hook prints: nothing, or the refusal of a stop. */
+function personal(h) {
+  const session = h.session_id;
+  const why = keepGoing(h);
+  if (why) return JSON.stringify({ decision: 'block', reason: why });   // the turn goes on: nothing stopped, nothing to record
+  if (h.hook_event_name === 'Stop' && atWork(h)) return null;           // waiting on its own helpers, not on the person
+  const dir = person.projectDir(h, session ? pointedDir(session) : null);
+  if (dir) person.record(h, dir, activeAt(dir));
+  return null;
+}
+
 function handle(h) {
   const event = h.hook_event_name;
   const session = h.session_id;
+  if (event === 'UserPromptSubmit' || event === 'Stop') return personal(h);
   let cwd = null, cur = null;
   for (const dir of [session ? pointedDir(session) : null, h.cwd || process.cwd(), pointedDir()]) {
     cur = activeAt(dir);
@@ -133,6 +185,11 @@ function main() {
     return 64;
   }
   const payload = fs.readFileSync(0, 'utf8') || '{}';
+  // The person's time needs no content, and runs on every message: never wait on the network for it.
+  if (/"hook_event_name"\s*:\s*"(?:UserPromptSubmit|Stop)"/.test(payload)) {
+    try { const out = handle(JSON.parse(payload)); if (out) process.stdout.write(out + '\n'); } catch (e) { try { ml.logError('usage: ' + (e && e.stack ? e.stack : String(e))); } catch (e2) { /* not a repository */ } }
+    return Promise.resolve(0);
+  }
   // No content (no key, offline past the cache): a hook stays silent rather than block the tool call.
   return api.preloadData().then(() => {
     try {
@@ -145,4 +202,4 @@ function main() {
 }
 
 if (require.main === module) Promise.resolve(main()).then((code) => { process.exitCode = code; });
-module.exports = { handle, MARKS, STARTS, MIDWAY, agentTranscript };
+module.exports = { handle, keepGoing, STOP_REFUSALS, MARKS, STARTS, MIDWAY, agentTranscript };
