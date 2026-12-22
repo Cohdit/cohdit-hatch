@@ -14,6 +14,13 @@ const DIR = 'mock';
 const INDEX = 'index.html';
 const LOOK = 'look.css';
 const REASON_MAX = 400;
+// How much a person reads in one piece. A mock-up over these is sent back before the person sees it: "too many words"
+// and "too busy" were the corrections made most often, on every idea, round after round.
+const WORDS = { head: 8, label: 3, block: 20, screen: 150 };
+const WORD_ASKS = 3;                                               // redraws for words alone; then it is shown as it is
+const RULES_FILE = 'look-rules.json';
+const RULES_MAX = 40;
+const RULE_MAX = 200;
 
 class Invalid extends Error {}
 
@@ -90,6 +97,126 @@ function unreached(dir) {
   return all.filter((f) => f !== home && !reached.has(f));
 }
 
+// --- how much each screen says -----------------------------------------------------------------
+
+const KIND = { h1: 'head', h2: 'head', h3: 'head', h4: 'head', h5: 'head', h6: 'head', button: 'label', label: 'label', summary: 'label',
+  p: 'block', li: 'block', dd: 'block', figcaption: 'block', blockquote: 'block' };
+const KIND_WORD = { head: 'a heading', label: 'a button or label', block: 'a description' };
+const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
+
+function wordsIn(text) { return String(text).split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)); }
+function plain(text) {
+  return String(text).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&[a-z]+;|&#\d+;/gi, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** The pieces of text on one screen: [{kind, text, n, sample}], and the words outside samples. A piece is the text of
+ *  the nearest heading, button, label or paragraph around it. `data-sample` on an element marks what a person of the
+ *  app wrote or uploaded (a message, a note, a document): it is theirs to be long, so it is not held to a limit. */
+function pieces(html) {
+  const src = String(html).replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style|template|svg)\b[\s\S]*?<\/\1\s*>/gi, '');
+  const out = [];
+  const stack = [];
+  let loose = 0;
+  const close = (el) => {
+    if (!el.kind) return;
+    const text = plain(el.text.join(' '));
+    const n = wordsIn(text).length;
+    // A button or label that holds other elements is a row or a card (an address, a choice with its blurb), not a
+    // label: its words count towards the screen, not against the three a label may have.
+    if (el.kind === 'label' && el.kids) { if (!el.sample) loose += n; return; }
+    if (n) out.push({ kind: el.kind, text, n, sample: el.sample });
+  };
+  const re = /<\/?([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>|([^<]+)/g;
+  let m;
+  while ((m = re.exec(src))) {
+    if (m[3] !== undefined) {
+      const owner = [...stack].reverse().find((e) => e.kind);
+      const sample = stack.some((e) => e.sample) || stack.some((e) => e.hidden);
+      if (owner) owner.text.push(m[3]);
+      else if (!sample) loose += wordsIn(plain(m[3])).length;
+      continue;
+    }
+    const tag = m[1].toLowerCase();
+    if (m[0][1] === '/') {
+      const at = stack.map((e) => e.tag).lastIndexOf(tag);
+      if (at < 0) continue;
+      for (const el of stack.splice(at).reverse()) close(el);
+      continue;
+    }
+    if (VOID.has(tag) || /\/\s*$/.test(m[2])) continue;
+    const inSample = stack.some((e) => e.sample);
+    for (const e of stack) if (e.kind === 'label' && !['b', 'i', 'em', 'strong', 'u', 'kbd'].includes(tag)) e.kids = true;
+    const inKind = stack.some((e) => e.kind);
+    stack.push({ tag, kind: inKind ? null : (KIND[tag] || (/\brole\s*=\s*["']button["']/i.test(m[2]) ? 'label' : null)), text: [],
+      sample: inSample || /\bdata-sample\b/i.test(m[2]), hidden: /\bhidden\b|aria-hidden\s*=\s*["']true["']/i.test(m[2]) });
+  }
+  for (const el of stack.reverse()) close(el);
+  const counted = out.filter((x) => !x.sample).reduce((a, x) => a + x.n, 0) + loose;
+  return { pieces: out, words: counted };
+}
+
+/** Where a mock-up says too much, in words a designer can act on: [] when every screen is within the limits. Words
+ *  the person wrote in a check are theirs and never counted against a piece: a button they named reads as they named
+ *  it, however long. */
+function wordy(dir, spec) {
+  const theirs = (spec.items || []).flatMap((i) => i.criteria || []).join(' \n ').toLowerCase().replace(/\s+/g, ' ');
+  const out = [];
+  for (const f of screens(dir)) {
+    const got = pieces(fs.readFileSync(path.join(dir, f), 'utf8'));
+    for (const x of got.pieces) {
+      if (x.sample || x.n <= WORDS[x.kind]) continue;
+      if (theirs.includes(x.text.toLowerCase())) continue;
+      out.push(f + ': ' + KIND_WORD[x.kind] + ' is ' + x.n + ' words ("' + wordsIn(x.text).slice(0, 6).join(' ') + '…"); the most is ' + WORDS[x.kind]);
+    }
+    if (got.words > WORDS.screen) out.push(f + ': the screen holds ' + got.words + ' words; the most is ' + WORDS.screen + '. Say less, or move the second idea to a screen of its own');
+  }
+  return out;
+}
+
+// --- what this person has already corrected, on any idea -------------------------------------------
+
+function rulesPath(home) { return path.join(home, RULES_FILE); }
+
+/** The standing rules: what the person said once about how every screen should look or read. [{text, ts, from}] */
+function rules(home) {
+  try {
+    const r = JSON.parse(fs.readFileSync(rulesPath(home), 'utf8'));
+    return Array.isArray(r.rules) ? r.rules.filter((x) => x && typeof x.text === 'string' && x.text.trim()) : [];
+  } catch (e) { return []; }
+}
+
+const ruleKey = (t) => String(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/** Keep one more rule. The same rule said again is not kept twice; the oldest go when there are too many. */
+function addRule(home, text, from, now) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim().slice(0, RULE_MAX);
+  if (!t) throw new Invalid('a rule needs words');
+  const all = rules(home);
+  if (all.some((r) => ruleKey(r.text) === ruleKey(t))) return { added: false, rules: all };
+  all.push({ text: t, ts: now, from: from || null });
+  const kept = all.slice(-RULES_MAX);
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(rulesPath(home), JSON.stringify({ v: 1, rules: kept }, null, 2) + '\n');
+  return { added: true, rules: kept };
+}
+
+/** Drop rule number n (1-based, as listed). Returns the rule dropped, or null. */
+function dropRule(home, n) {
+  const all = rules(home);
+  if (!Number.isInteger(n) || n < 1 || n > all.length) return null;
+  const [gone] = all.splice(n - 1, 1);
+  fs.writeFileSync(rulesPath(home), JSON.stringify({ v: 1, rules: all }, null, 2) + '\n');
+  return gone;
+}
+
+/** The section every brief that draws or builds a screen carries. '' when there are no rules. */
+function rulesSection(home) {
+  const all = rules(home);
+  if (!all.length) return '';
+  return ['## What this person has already corrected', 'They said each of these once, about an earlier screen or an earlier idea. Every screen you make keeps every one of them; before you return, go down this list against each screen.']
+    .concat(all.map((r) => '- ' + r.text)).join('\n');
+}
+
 /** The designer's report. Throws Invalid. */
 function designerReturn(text) {
   let t = String(text || '').trim();
@@ -121,7 +248,7 @@ function problems(dir, spec) {
 
 /** The designer's brief: the whole agreed idea, what to draw, the rules the script holds it to, and the person's
  *  changes when this is a redraw. */
-function brief(dir, spec, notes, earlier) {
+function brief(dir, spec, notes, earlier, home, wordyNow) {
   const out = ['# Draw the mock-up of "' + spec.name + '"', '', 'Folder: ' + dir, '',
     'The idea is agreed. Before anything is built, the person sees it: every screen, as it will look and read, drawn by you as plain HTML they click through in their own browser. Nothing is built until they sign it off, and then every builder builds to it. So this is the first time they see their idea, and the picture everyone works from.', ''];
   out.push('## The idea', spec.name + (spec.for ? ' — for ' + spec.for : '') + (spec.anchor ? '. Worked: ' + spec.anchor : '') + '.');
@@ -140,6 +267,12 @@ function brief(dir, spec, notes, earlier) {
     out.push('', '## What the person asked you to change', 'They have seen the mock-up. Change what they asked, in their words below, and leave the rest as it was.');
     for (const n of notes) out.push('- ' + n);
   }
+  if (wordyNow && wordyNow.length) {
+    out.push('', '## Say less', 'The mock-up you drew says too much, and it was not shown to the person. Cut these, and change nothing else:');
+    for (const w of wordyNow.slice(0, 30)) out.push('- ' + w);
+  }
+  const standing = home ? rulesSection(home) : '';
+  if (standing) out.push('', standing);
   const later = spec.mock && spec.mock.agreed;
   const fresh = pending(spec);
   if (later) {
@@ -160,6 +293,7 @@ function brief(dir, spec, notes, earlier) {
     '- It works at phone width and at desktop width: every screen has the viewport line, nothing scrolls sideways on a phone, and a wide table becomes stacked rows there.',
     '- Plain HTML and CSS. A small script inside the page only to show what happens on a click (a dialog opening, a row appearing). No framework, no build step, no script from the network; a font from Google Fonts is fine.',
     '- Draw only what the checks above describe, plus what joins them (navigation, a header). Nothing the person did not ask for.',
+    '- Few words. A heading: ' + WORDS.head + ' words at most. A button or a label: ' + WORDS.label + '. A description, a paragraph or a list line: ' + WORDS.block + '. A whole screen: ' + WORDS.screen + '. One idea a screen; a second idea is a second screen. Words the person wrote in a check stay as they wrote them and are not counted. What a person of the app wrote or uploaded (a message, a note, a document) is marked `data-sample` on its element and is not counted either; nothing of yours carries that mark. The script counts, and a mock-up over the limits is sent back to you before the person sees it.',
     '', 'The script reads the folder and refuses a mock that misses a thing, loads a script from the network, has a screen without the shared look or the viewport line, links to a screen not drawn, or has a screen reached only from a list.');
   out.push('', '## Return', 'Your final message is exactly one fenced JSON block, nothing else:', '```json',
     '{"verdict":"drawn","look":"one sentence the person will read: the look you chose and why it suits this idea"}', '```');
@@ -195,4 +329,4 @@ function reviewSection(dir, item) {
   return '\n\n# The signed-off mock-up of this thing: ' + mine.join(', ') + ' (the part marked data-item="' + item + '"), with the shared look in ' + DIR + '/' + LOOK + '.\n# The person agreed to it before the build. A page that departs from it in look or words, where no check asked for that, is a must-fix.\n';
 }
 
-module.exports = { DIR, INDEX, LOOK, Invalid, root, exists, screens, itemScreens, screensFor, lint, links, unreached, pending, problems, designerReturn, brief, makerSection, testerSection, reviewSection };
+module.exports = { WORDS, WORD_ASKS, pieces, wordy, rules, addRule, dropRule, rulesSection, DIR, INDEX, LOOK, Invalid, root, exists, screens, itemScreens, screensFor, lint, links, unreached, pending, problems, designerReturn, brief, makerSection, testerSection, reviewSection };

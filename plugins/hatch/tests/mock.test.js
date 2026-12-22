@@ -222,3 +222,69 @@ test('the designer writes the mock-up and nothing else', () => {
   assert.match(D('/Users/p/Hatch/abc/app/page.tsx'), /the designer writes the mock-up/);
   assert.match(D('/Users/p/Hatch/abc/e2e/item-001.spec.ts'), /the designer writes the mock-up/);
 });
+
+test('a mock-up that says too much goes back to the designer before the person sees it; after a few goes it is shown', () => {
+  const h = home();
+  const dir = agreed(h);
+  M(h, dir, ['open']);
+  draw(dir);
+  const long = 'This paragraph goes on and on about the thing, far past what anyone reads on a screen, with clause after clause after clause after clause.';
+  put(dir, 'mock/hear.html', page(['ITEM-002'], '<p>' + long + '</p><button>Press here to hear the letter now</button><p data-sample>' + long + '</p>'));
+  linkTo(dir, 'mock/index.html', 'hear.html');
+  const w = mk.wordy(dir, spec(dir));
+  assert.equal(w.length, 2, 'the paragraph and the button; the marked sample is the app\'s person\'s own words');
+  assert.match(w.join('\n'), /a description is \d+ words/);
+  assert.match(w.join('\n'), /a button or label is 7 words/);
+  const first = M(h, dir, ['drawn', '--return', DRAWN]);
+  assert.equal(first.code, 0);
+  assert.equal(hintOf(first, 'hint'), 'say_less');
+  assert.equal(hintOf(first, 'next'), 'designer');
+  assert.doesNotMatch(first.out, /open in your browser/, 'not shown to the person');
+  assert.match(fs.readFileSync(hintOf(first, 'brief'), 'utf8'), /## Say less[\s\S]*a button or label is 7 words/);
+  // The designer cuts it: shown.
+  put(dir, 'mock/hear.html', page(['ITEM-002'], '<p>Tap a letter to hear it.</p><button>Hear it</button>'));
+  const second = M(h, dir, ['drawn', '--return', DRAWN]);
+  assert.equal(hintOf(second, 'next'), 'person');
+  assert.match(second.out, /open in your browser/);
+  // A designer that never cuts it: three goes, then the person sees it anyway and the count is on the record.
+  M(h, dir, ['change', '--note', 'make the letters bigger']);
+  put(dir, 'mock/hear.html', page(['ITEM-002'], '<p>' + long + '</p>'));
+  for (let i = 0; i < mk.WORD_ASKS; i++) assert.equal(hintOf(M(h, dir, ['drawn', '--return', DRAWN]), 'hint'), 'say_less');
+  const shown = M(h, dir, ['drawn', '--return', DRAWN]);
+  assert.equal(hintOf(shown, 'next'), 'person');
+  const recs = H.lines(path.join(dir, '.cohdit', 'ledger', 'runs', fs.readdirSync(path.join(dir, '.cohdit', 'ledger', 'runs')).sort().pop())).map((l) => JSON.parse(l));
+  assert.equal(recs.filter((r) => r.c === 'MOCK' && r.f.state === 'drawn').pop().f.wordy, 1);
+});
+
+test('words the person wrote in a check are theirs; a row or card is not a label', () => {
+  const s = { items: [{ id: 'ITEM-001', criteria: ['press "Send the reminder to everyone now"; you see Sent'] }] };
+  const d = H.tmpdir();
+  put(d, 'mock/look.css', '');
+  put(d, 'mock/index.html', '<link href="look.css"><button>Send the reminder to everyone now</button>'
+    + '<button><span>22 Pine Ave</span><span>Ashgrove QLD 4060</span></button><h2>One two three four five six seven eight nine</h2><script>var a = "many many many many words in a script";</script>');
+  const w = mk.wordy(d, s);
+  assert.equal(w.length, 1);
+  assert.match(w[0], /a heading is 9 words/);
+});
+
+test('a correction said once is kept for every later screen and idea, and can be listed and dropped', () => {
+  const h = home();
+  const dir = agreed(h);
+  M(h, dir, ['open']);
+  draw(dir);
+  linkTo(dir, 'mock/index.html', 'hear.html');
+  M(h, dir, ['drawn', '--return', DRAWN]);
+  const c = M(h, dir, ['change', '--note', 'way too many words on this page, cut it right down', '--rule', 'No social counts or "who is here" notices on any screen']);
+  assert.equal(hintOf(c, 'hint'), 'rule_kept');
+  M(h, dir, ['change', '--note', 'again', '--rule', 'no social counts or who is here notices on any screen.']);
+  assert.equal(mk.rules(h.dir + '/.cohdit').length, 1, 'the same rule said twice is kept once');
+  assert.match(fs.readFileSync(hintOf(c, 'brief'), 'utf8'), /## What this person has already corrected[\s\S]*No social counts/);
+  // A second idea, later: its first brief already carries it.
+  const two = agreed(h, 'Other Thing');
+  const o = M(h, two, ['open']);
+  assert.match(fs.readFileSync(hintOf(o, 'brief'), 'utf8'), /No social counts/);
+  const list = run(h, ['mock', 'rules']);
+  assert.match(list.out, /1\. No social counts/);
+  assert.match(run(h, ['mock', 'rules', '--drop', '1']).out, /^Dropped: No social counts/);
+  assert.equal(mk.rules(h.dir + '/.cohdit').length, 0);
+});

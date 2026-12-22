@@ -9,4 +9,5 @@ tokens 374k  (input 20k · output 4k · cache read 300k · cache write 50k)  ≈
 6 tokens per shared link 374k  ≈ $0.27 at API list price
 7 said to you            ≈0 words/run  (0 chars)
 8 speed                  not measured (no list screen reported a size)
+10 hatch's own stops     0 of 1 set aside  (test setup 0 · plumbing 0; target 0)
 -- digest: 374k tokens/item ≈ $0.27 at API list price · orchestrator 0% · first-pass 0% · 1.00 questions/item

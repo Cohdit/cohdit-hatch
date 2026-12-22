@@ -1334,3 +1334,48 @@ test('open starts no run when everything left waits on the person, and --retry p
   assert.equal(hintOf(again, 'retried'), 'ITEM-001');
   assert.equal(hintOf(B(h, dir, ['next']), 'item'), 'ITEM-001');
 });
+
+test('a report whose only fault is its shape is repaired, not refused: a long question, a stop with no reason', () => {
+  const long = bdl.makerReturn(JSON.stringify({ verdict: 'consult', consult: { role: 'architect', question: 'Should the list page or load whole? '.repeat(40) } }));
+  assert.ok(long.consult.question.length <= 600, 'cut to the limit');
+  assert.match(long.consult.question, /\?$/, 'at the end of a sentence');
+  assert.match(long.dropped.join(' '), /the end of the consult question/);
+  const bare = bdl.makerReturn(JSON.stringify({ verdict: 'blocked', blocked: { text: 'The browser the checks use is missing.' } }));
+  assert.equal(bare.blocked.reason, 'other');
+  assert.equal(bare.blocked.text, 'The browser the checks use is missing.');
+  assert.equal(bdl.makerReturn(JSON.stringify({ verdict: 'blocked', blocked: 'No database in this folder yet.' })).blocked.text, 'No database in this folder yet.');
+  assert.equal(bdl.makerReturn(JSON.stringify({ verdict: 'blocked', blocked: { reason: 'env', text: 'x' } })).blocked.reason, 'env', 'a good one is untouched');
+  assert.throws(() => bdl.makerReturn(JSON.stringify({ verdict: 'blocked' })), /blocked needs reason/, 'nothing said about what stopped it is still refused');
+});
+
+test('the first pass: checks that already fail are one bug built first, and a second failure stops the run once', () => {
+  const h = home();
+  const dir = agreedIdea(h, 'Checks', ITEMS.slice(0, 2));
+  const cfgFile = path.join(dir, '.cohdit', 'config.json');
+  assert.equal(B(h, dir, ['open']).code, 0);
+  const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+  assert.equal(bdl.active(dir).first_pass, 'ok', 'nothing to break yet: no browser test exists');
+  B(h, dir, ['close']);
+  // A browser test exists and the checks fail on the code as it stands.
+  fs.mkdirSync(path.join(dir, 'e2e'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'e2e', 'smoke.spec.ts'), '// a test\n');
+  H.git(['add', '-A'], dir); H.git(['commit', '-q', '-m', 'a browser test'], dir);
+  fs.writeFileSync(cfgFile, JSON.stringify(Object.assign(cfg, { verify: 'echo "port 3000 is taken" && exit 1', e2e: Object.assign({ command: 'true' }, cfg.e2e || {}) }), null, 1) + '\n');
+  const o = B(h, dir, ['open']);
+  assert.equal(o.code, 0, o.err);
+  const cur = bdl.active(dir);
+  assert.equal(cur.first_pass, 'red');
+  const spec = sp.load(dir);
+  const bug = spec.items.find((i) => i.id === cur.first);
+  assert.equal(bug.kind, 'bug');
+  assert.match(bug.title, /The checks pass before anything new is built/);
+  const n = B(h, dir, ['next']);
+  assert.equal(hintOf(n, 'item'), bug.id, 'the bug is built before anything else on the list');
+  const later = { dir: h.dir, env: Object.assign({}, h.env, { COHDIT_NOW: '2026-11-01T11:00:00Z' }) };   // the clock moves: what stopped it came after
+  B(later, dir, ['built', bug.id, '--return', '{"verdict":"blocked","blocked":{"reason":"env","text":"Port 3000 is taken by another program."},"findings":[]}']);
+  B(later, dir, ['close']);
+  const again = B(later, dir, ['open']);
+  assert.match(again.out, /The checks already fail before I build anything new/, 'said once, plainly');
+  assert.equal(hintOf(again, 'next'), 'close');
+  assert.equal(sp.load(dir).items.filter((i) => i.kind === 'bug').length, 1, 'the same bug, not a second one');
+});

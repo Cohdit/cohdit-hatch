@@ -85,6 +85,21 @@ function saveRegistry(s) {
   fs.writeFileSync(ml.settingsPath(), JSON.stringify(s, null, 2) + '\n');
 }
 
+/** The repository the session is working in, when a new idea belongs there: its code then stays in that repository
+ *  and not in a second copy under ~/Hatch. Null (so ~/Hatch/<slug> is used) outside a repository, in the home folder,
+ *  where an idea already lives, and in a plugin's own repository. */
+function sessionRepo(cwd) {
+  let root;
+  try { root = require('child_process').execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch (e) { return null; }
+  if (!root || !fs.existsSync(root)) return null;
+  const real = (d) => { try { return fs.realpathSync(d); } catch (e) { return path.resolve(d); } };
+  if (real(root) === real(homeDir())) return null;
+  if (fs.existsSync(specPath(root)) || fs.existsSync(path.join(root, '.claude-plugin'))) return null;
+  return root;
+}
+
+const IGNORED = ['node_modules/', '.env*', '.cohdit/local.json', '.cohdit/reports/', 'coverage/'];
+
 /** Create the project folder, its .cohdit, the draft, the registry entry. Returns {dir, slug}. */
 function newProject(name, wantDir, gitRun) {
   const slug = slugify(name);
@@ -94,7 +109,12 @@ function newProject(name, wantDir, gitRun) {
   fs.mkdirSync(path.join(cohditDir(dir), 'ledger', 'blobs'), { recursive: true });
   if (!fs.existsSync(path.join(dir, '.git'))) gitRun(['init', '-q', '-b', 'main'], dir);
   const gi = path.join(dir, '.gitignore');
-  if (!fs.existsSync(gi)) fs.writeFileSync(gi, 'node_modules/\n.env*\n.cohdit/local.json\n.cohdit/reports/\ncoverage/\n');
+  if (!fs.existsSync(gi)) fs.writeFileSync(gi, IGNORED.join('\n') + '\n');
+  else {                                                          // a repository that was already there: add only what is missing
+    const have = fs.readFileSync(gi, 'utf8');
+    const miss = IGNORED.filter((l) => !have.split(/\r?\n/).map((x) => x.trim()).includes(l));
+    if (miss.length) fs.writeFileSync(gi, have + (have.endsWith('\n') || !have ? '' : '\n') + miss.join('\n') + '\n');
+  }
   const spec = { v: 1, name: String(name).trim(), slug, items: [], out: [], gates: {}, decisions: [], open_questions: [], agreed: false };
   save(dir, spec);
   fs.writeFileSync(path.join(cohditDir(dir), 'config.json'), JSON.stringify({ v: 1, name: spec.name, slug }, null, 2) + '\n');
@@ -460,6 +480,6 @@ function railsFor(spec) {
 module.exports = { vagueChecks,
   Invalid, SOURCES, SHAPES, applyChange,
   loadInterview, loadStack, loadHosting, terms, slugify, homeDir, cohditDir, specPath, load, save, readLocal, writeLocal,
-  registry, saveRegistry, newProject, findProject, applyPatch, addBug, sameBug, agreeProblems, checkStack, railsFor,
+  registry, saveRegistry, newProject, sessionRepo, findProject, applyPatch, addBug, sameBug, agreeProblems, checkStack, railsFor,
   nextId, raiseIdFloor,
 };

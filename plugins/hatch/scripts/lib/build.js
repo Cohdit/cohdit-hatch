@@ -1156,6 +1156,13 @@ function choiceSlug(v) {
   return t.replace(/[^A-Za-z0-9._/:@-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 96).replace(/_+$/, '');
 }
 
+/** Text cut to `max` at the end of a sentence when there is one in its second half, else at a word. */
+function clip(text, max) {
+  const cut = String(text).slice(0, max);
+  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '), cut.lastIndexOf('! '));
+  return end > max / 2 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '') + '…';
+}
+
 function makerReturn(text) {
   const r = parseReturn(text);
   const codes = cz.load().codes;
@@ -1179,10 +1186,16 @@ function makerReturn(text) {
     const q = r.consult || {};
     if (!ROLES.includes(q.role)) throw new Invalid('consult needs role (' + ROLES.join(', ') + ')');
     if (typeof q.question !== 'string' || !q.question.trim()) throw new Invalid('consult needs a question');
-    if (q.question.length > QUESTION_MAX) throw new Invalid('consult question is over ' + QUESTION_MAX + ' characters');
+    // Too long is cut at a sentence, never refused: a refusal cost a whole thing twice in measured runs.
+    if (q.question.length > QUESTION_MAX) { q.question = clip(q.question, QUESTION_MAX); r.dropped.push('the end of the consult question (over ' + QUESTION_MAX + ' characters)'); }
   }
   if (r.verdict === 'blocked') {
     const reasons = codes.BLOCKED.fields.reason.enum;
+    // What stopped it is what matters. Said without a reason, or as plain text, it is kept and the reason is `other`:
+    // a refusal here set aside things whose only fault was the shape of the report.
+    if (typeof r.blocked === 'string' && r.blocked.trim()) r.blocked = { text: r.blocked };
+    if (r.blocked && typeof r.blocked.text !== 'string' && typeof r.blocked.reason === 'string' && !reasons.includes(r.blocked.reason) && r.blocked.reason.trim().length > 20) r.blocked = { text: r.blocked.reason };
+    if (r.blocked && typeof r.blocked.text === 'string' && r.blocked.text.trim() && !reasons.includes(r.blocked.reason)) { r.blocked.reason = 'other'; r.dropped.push('blocked.reason (one of ' + reasons.join(', ') + '); taken as other'); }
     if (!r.blocked || !reasons.includes(r.blocked.reason) || typeof r.blocked.text !== 'string') throw new Invalid('blocked needs reason (' + reasons.join(', ') + ') and text');
   }
   if (r.verdict === 'refused') {

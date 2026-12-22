@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.62 — Hatch pushes you toward real users (2026-12-22)
+
+- When a stage has gone on too long, Hatch ends with one line telling you to move on: after five sittings shaping an
+  idea, two changes to a page that is not live, three drawings of a mock-up, five things built and untried, or three
+  things tried and not shared. It never stops you; ask for another round and you get it.
+- While your landing page is live, "how's my page doing" gives the day, the count, how many sign-ups a day you still
+  need, and how many people to send the link to today.
+- A mock-up that says too much never reaches you. Hatch counts the words on every screen (heading 8, button 3,
+  description 20, screen 150) and sends it back to the designer, up to three times, before you see it.
+- A correction about every screen ("no pop-ups about other people") is kept on your computer and applied to every
+  later mock-up and landing page, for every idea. "What are my rules" lists them; you can drop any.
+- Before building, Hatch runs your project's checks on the code as it stands. If they already fail, that is fixed
+  first, so a new thing is never blamed for an old fault.
+- A new idea is kept in the project you are working in, not in a separate Hatch folder.
+- The scorecard counts the stops that were Hatch's own fault, apart from yours.
+
 ## 0.0.61 — a build keeps going, and Hatch counts your time (2026-12-20)
 
 - "Build it" builds the whole list, not the next ten. Say a number ("build 3") to build fewer.

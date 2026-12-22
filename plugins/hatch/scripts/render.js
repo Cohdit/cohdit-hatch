@@ -655,6 +655,14 @@ function workingPhrase(c, rs) {
   return 'getting ready';
 }
 
+/** Stopped twice running for the same reason: a fresh builder met the same wall, so it now waits on the person, and
+ *  the builder's own words say what for ("it needs ten years of prices, and there are none"). */
+function stuckTwice(c, rec) {
+  const mine = c.recs.filter((r) => r.c === 'BLOCKED' && r.i === rec.i);
+  const prev = mine[mine.length - 2];
+  return mine.length >= 2 && mine[mine.length - 1] === rec && prev.f.reason === rec.f.reason;
+}
+
 /** Why an item was set aside, for the digest's one-line summary. */
 function blockPhrase(c, rec, rs) {
   if (c.w.clashed && rec.f.reason === 'dependency' && rec.f.blob && /conflicts with this one/.test(c.blob(rec.f.blob))) return c.w.clashed;
@@ -784,7 +792,7 @@ function viewStatus(c, a) {
     if (st === 'blocked') {                                       // what the person can do about it, in the builder's own words
       const rec = [...c.recs].reverse().find((r) => r.c === 'BLOCKED' && r.i === i.id);
       const why = rec && c.w.blockWhy[rec.f.reason];
-      const mine = rec && ['ambiguous', 'access', 'env'].includes(rec.f.reason) && rec.f.blob ? c.blob(rec.f.blob) : null;
+      const mine = rec && (['ambiguous', 'access', 'env'].includes(rec.f.reason) || stuckTwice(c, rec)) && rec.f.blob ? c.blob(rec.f.blob) : null;
       if (why) out.push('             ' + (mine ? 'what I need from you: ' + mine : why.charAt(0).toUpperCase() + why.slice(1)));
     }
   }
@@ -838,7 +846,7 @@ function statusPlain(c, a, items, waiting, live, lastShared, out) {
   section('Set aside', by.aside, (i) => {
     const rec = [...c.recs].reverse().find((r) => r.c === 'BLOCKED' && r.i === i.id);
     const why = rec && c.w.blockWhy[rec.f.reason];
-    const mine = rec && ['ambiguous', 'access', 'env'].includes(rec.f.reason) && rec.f.blob ? c.blob(rec.f.blob) : null;
+    const mine = rec && (['ambiguous', 'access', 'env'].includes(rec.f.reason) || stuckTwice(c, rec)) && rec.f.blob ? c.blob(rec.f.blob) : null;
     if (rec && rec.f.reason === 'dependency' && rec.f.blob && /conflicts with this one/.test(c.blob(rec.f.blob))) return i.title + ' — ' + c.w.clashed;
     const first = rec && rec.f.reason === 'dependency' ? (i.depends || []).map((d) => items.find((x) => x.id === d)).filter((d) => d && !['done', 'tried'].includes(c.statusOf(d))) : [];
     if (first.length) return i.title + ' — waits for "' + first.map((d) => d.title).join('", "') + '" to be built';
@@ -1168,6 +1176,13 @@ function score(c, since, until, only) {
       waiting: waiting.length, asked, defaulted,
       said_chars: said, said_words_per_run: runs.size ? Math.round(said / CHARS_PER_WORD / runs.size) : null,
     },
+    // Things set aside for a reason that is Hatch's own and not the idea's: the test setup on this computer (`env`) or
+    // Hatch's plumbing (`other`). Each kind is a defect to fix once in Hatch, never something for the person to settle.
+    harness: {
+      set_aside: count(rs, 'BLOCKED'),
+      env: rs.filter((r) => r.c === 'BLOCKED' && r.f.reason === 'env').length,
+      other: rs.filter((r) => r.c === 'BLOCKED' && r.f.reason === 'other').length,
+    },
     // The person's own time (lib/person.js), over the same window: null until a hook has recorded a message.
     person: person.summary(c.personRecs || [], only && starts.get(only) ? starts.get(only) : since, until, nDone),
   };
@@ -1268,6 +1283,7 @@ function viewScore(c, a) {
   out.push('7 said to you            ' + (o.said_words_per_run === null ? 'n/a' : '≈' + o.said_words_per_run + ' words/run') + '  (' + o.said_chars + ' chars)');
   out.push(...speedLines(c));
   out.push(...personLines(c, s.person));
+  if (s.harness.set_aside) out.push('10 hatch\'s own stops     ' + (s.harness.env + s.harness.other) + ' of ' + s.harness.set_aside + ' set aside  (test setup ' + s.harness.env + ' · plumbing ' + s.harness.other + '; target 0)');
   out.push('-- digest: ' + ml.fmtTokens(k.per_done) + ' tokens/item ' + c.est(e.per_done_usd) + ' · orchestrator ' + pct(s.orchestrator_share) + ' · first-pass ' + pct(r.first_pass_rate) + ' · ' + qpi + ' questions/item');
   return out;
 }

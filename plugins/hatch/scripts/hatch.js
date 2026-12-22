@@ -12,7 +12,8 @@
  *   hatch.js level [plain|product|tech] show or set how Hatch talks (~/.cohdit/settings.json)
  *   hatch.js models [<group> <model>]   show or set which model each group of helpers runs on (reviews, runner,
  *                                      builder, tester, advisor, designer; sonnet, opus, haiku, fable, mine, default)
- *   hatch.js idea new <name> [--dir d]  start an idea: folder, draft, registry; begins the dream run
+ *   hatch.js idea new <name> [--dir d]  start an idea: folder, draft, registry; begins the dream run. Without --dir: the
+ *                                       repository the session is in when it holds no idea yet, else ~/Hatch/<slug>
  *   hatch.js idea set [--dir d] --json <patch|->
  *   hatch.js limits [on|off]             how much of the weekly Claude limit the builds take; on/off puts the recorder in
  *   hatch.js memory [stop-idle]          how close this computer is to running out of memory, what uses it (app servers, idle
@@ -30,8 +31,10 @@
  *   hatch.js mock open|show [--dir d]   the mock-up: start (or resume) it, writes the designer's brief (next=designer); show reopens it
  *   hatch.js mock drawn --return <json|->
  *                                       the designer's report: the mock is checked against the list, then opened (next=person)
- *   hatch.js mock change --note <text|->
- *                                       the person's change, in their words; the designer draws again
+ *   hatch.js mock change --note <text|-> [--rule <short rule>]
+ *                                       the person's change, in their words; the designer draws again. --rule: the same
+ *                                       correction as a rule for every screen of every idea, kept on this computer
+ *   hatch.js mock rules [--drop N]      the rules kept that way; drop one
  *   hatch.js mock agree                 the person signed it off: committed, recorded; build may start
  *   hatch.js validate open|status|go|wait|anyway|drop [--dir d]
  *                                       the landing page: drawn by the pitcher, put live, sign-ups counted; building
@@ -122,6 +125,7 @@ const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const mk = require('./lib/mock');
 const va = require('./lib/validate');
+const pu = require('./lib/push');
 const ml = require('./lib/ledger');
 const cz = require('./lib/codes');
 const doc = require('./lib/doctor');
@@ -381,6 +385,17 @@ function showSpec(dir, partial) {
   hint('level', level);
 }
 
+/** The push toward real users, when this idea has passed a threshold (lib/push.js): one line, last on the screen. */
+function nudge(dir) {
+  try {
+    const spec = sp.load(dir);
+    const p = pu.push(spec, pu.facts(spec, bd.allRecords(dir), bd.itemStatus(dir, spec), sp.readLocal(dir)), ml.utcNow());
+    if (!p) return;
+    process.stdout.write('\n' + p.line + '\n');
+    hint('push', p.kind);
+  } catch (e) { /* a push is never why a step fails */ }
+}
+
 function cmdIdea(argv) {
   const sub = argv[0];
   const rest = argv.slice(1);
@@ -393,7 +408,7 @@ function cmdIdea(argv) {
     if (sub === 'new') {
       const name = words(rest, VALUED).join(' ');
       if (!name) return fail('idea new needs a name');
-      const { dir, slug } = sp.newProject(name, opt(rest, '--dir'), (args, cwd) => {
+      const { dir, slug } = sp.newProject(name, opt(rest, '--dir') || sp.sessionRepo(process.cwd()), (args, cwd) => {
         const r = doc.realRun('git', args, { cwd });
         if (r.code !== 0) throw new sp.Invalid('git init failed: ' + r.err.trim());
       });
@@ -418,6 +433,7 @@ function cmdIdea(argv) {
         sp.writeLocal(dir, local);
       }
       showSpec(dir, true);
+      nudge(dir);
       for (const v of sp.vagueChecks(spec)) hint('vague', v);   // for the interviewer: a check nobody could verify
       return 0;
     }
@@ -447,6 +463,7 @@ function cmdIdea(argv) {
       appendEvents(cd, run, events);
       sp.writeLocal(dir, Object.assign(local, { dream_run: run, asked: 0, shown_items: [] }));
       showSpec(dir, true);
+      nudge(dir);
       return 0;
     }
     if (sub === 'show') {
@@ -545,7 +562,7 @@ function toDesigner(dir, spec, local) {
   local.mock_before = bd.dirtyPaths(dir).filter((f) => !f.startsWith(mk.DIR + '/'))
     .map((f) => [f, fs.existsSync(path.join(dir, f)) && fs.statSync(path.join(dir, f)).isFile() ? fs.statSync(path.join(dir, f)).mtimeMs : 0]);
   sp.writeLocal(dir, local);
-  fs.writeFileSync(path.join(ml.spoolDir(dir), 'mock-brief.md'), mk.brief(dir, spec, local.mock_notes || [], local.mock_look || null));
+  fs.writeFileSync(path.join(ml.spoolDir(dir), 'mock-brief.md'), mk.brief(dir, spec, local.mock_notes || [], local.mock_look || null, path.dirname(ml.settingsPath()), local.mock_wordy || null));
   bd.writeRole(dir, 'designer');
   hint('brief', path.join(ml.spoolDir(dir), 'mock-brief.md'));
   hint('roles', ml.spoolDir(dir));
@@ -556,8 +573,21 @@ function toDesigner(dir, spec, local) {
 function cmdMock(argv) {
   const sub = argv[0];
   const rest = argv.slice(1);
-  const VALUED = ['--dir', '--return', '--note'];
+  const VALUED = ['--dir', '--return', '--note', '--rule', '--drop'];
   try {
+    const lookHome = path.dirname(ml.settingsPath());
+    if (sub === 'rules') {                                       // what the person has corrected once and for all; no idea needed
+      const drop = opt(rest, '--drop');
+      if (drop) {
+        const gone = mk.dropRule(lookHome, Number(drop));
+        process.stdout.write(gone ? 'Dropped: ' + gone.text + '\n' : 'There is no rule ' + drop + '.\n');
+        return gone ? 0 : 1;
+      }
+      const all = mk.rules(lookHome);
+      process.stdout.write(all.length ? 'What I keep to on every screen, because you said so:\n' + all.map((r, i) => '  ' + (i + 1) + '. ' + r.text).join('\n') + '\n'
+        : 'Nothing yet. When you correct how a screen looks or reads, I keep it for every screen after.\n');
+      return 0;
+    }
     const dir = sp.findProject(opt(rest, '--dir'), process.cwd());
     const cd = sp.cohditDir(dir);
     const spec = sp.load(dir);
@@ -615,15 +645,29 @@ function cmdMock(argv) {
       }
       const problems = mk.problems(dir, spec);
       if (problems.length) return mockAgain(dir, spec, local, problems.join('; '));
+      // Too many words: back to the designer, before the person sees it. A few goes only; after that it is shown as
+      // it is, and the count is on the record. Words never cost the person a mock-up.
+      const wordy = mk.wordy(dir, spec);
+      if (wordy.length && (local.mock_word_asks || 0) < mk.WORD_ASKS) {
+        local.mock_word_asks = (local.mock_word_asks || 0) + 1;
+        local.mock_wordy = wordy;
+        process.stderr.write('hatch: the mock-up says too much in ' + wordy.length + ' place(s); it goes back to the designer\n');
+        toDesigner(dir, spec, local);
+        hint('hint', 'say_less');
+        return 0;
+      }
+      local.mock_wordy = null;
+      local.mock_word_asks = 0;
       local.mock_look = r.look;
       local.mock_drawn = true;
       local.mock_contract = 0;
       local.mock_round = (local.mock_round || 0) + 1;
       sp.writeLocal(dir, local);
-      appendEvents(cd, run, [['MOCK', { state: 'drawn', screens: mk.screens(dir).length, round: local.mock_round }]]);
+      appendEvents(cd, run, [['MOCK', Object.assign({ state: 'drawn', screens: mk.screens(dir).length, round: local.mock_round }, wordy.length ? { wordy: wordy.length } : {})]]);
       if (!process.env.COHDIT_PROBES) tools.openUrl(mockUrl(dir));
       process.stdout.write(r.look + '\n\nThe mock-up is open in your browser: ' + mockUrl(dir) + '\n'
         + 'Click through every screen. This is what you will get. Tell me anything to change, or say "that\'s it" to sign it off.\n');
+      nudge(dir);
       hint('next', 'person');
       return 0;
     }
@@ -639,6 +683,9 @@ function cmdMock(argv) {
       const note = (n === '-' ? fs.readFileSync(0, 'utf8') : String(n || '')).replace(/\s+/g, ' ').trim();
       if (!note) return fail('change needs --note <what to change, in their words>');
       local.mock_notes = (local.mock_notes || []).concat([note.slice(0, 1500)]);
+      // A correction about how every screen should look or read is kept for good, for this idea and every later one.
+      const rule = opt(rest, '--rule');
+      if (rule && String(rule).trim() && mk.addRule(lookHome, rule, spec.slug, ml.utcNow()).added) hint('hint', 'rule_kept');
       local.mock_drawn = false;
       sp.writeLocal(dir, local);
       appendEvents(cd, run, [['MOCK', { state: 'changed' }]]);
@@ -1079,11 +1126,38 @@ function verifyNow(dir, cur, cfg, lvl, quiet, once, real) {
       f.dur_s = Math.max(0, Math.round((Date.now() - t0) / 1000));
     }
   }
+  verifyNow.last = rc !== 0 ? tail : '';
   if (rc !== 0 && tail) f.cmd = bd.blob(dir, tail);
   const recs = bd.emit(dir, cur.run, [['VERIFY', f, item]]);
   say(dir, recs, lvl);
   if (rc !== 0 && tail && !quiet) process.stdout.write(tail + '\n');     // the maker reads why; the skill never prints this
   return rc;
+}
+
+const FIRST_TITLE = 'The checks pass before anything new is built';
+const FIRST_CHECK = 'Run the checks on the code as it stands, with nothing changed: every one passes.';
+
+/** Before a run builds anything, its checks run once on the code as it stands. When they already fail, every thing
+ *  built on top would fail the same way and be set aside one by one for something that is not its fault (measured: a
+ *  run lost thing after thing to "the checks cannot pass on this computer before I change anything"). So the failure
+ *  is one bug, built first, with what the checks said. Returns 'ok', 'red' (the bug is on the list and comes first) or
+ *  'stuck' (that bug was already tried and set aside: the run stops once, saying so). Only where there are browser
+ *  tests to run: a fresh idea has nothing to break yet. */
+function firstPass(dir, cur, spec, cfg, lvl) {
+  if (cur.first_pass) return cur.first_pass;
+  if (!e2.enabled(cfg) || !e2.hasSpecs(dir) || process.env.COHDIT_NO_FIRST_PASS) { cur.first_pass = 'ok'; bd.saveActive(dir, cur); return 'ok'; }
+  bd.toMain(dir);
+  const rc = verifyNow(dir, cur, cfg, lvl, true);
+  if (rc === 0) { cur.first_pass = 'ok'; bd.saveActive(dir, cur); return 'ok'; }
+  const said = String(verifyNow.last || 'the checks failed').trim().slice(0, 1500);
+  const st = bd.itemStatus(dir, spec);
+  const bug = sp.addBug(dir, { source: 'scan', title: FIRST_TITLE, criteria: [FIRST_CHECK] }, new Set(spec.items.filter((i) => !['done', 'tried'].includes(st.get(i.id))).map((i) => i.id)));
+  if (bug.twin && st.get(bug.id) === 'blocked') { cur.first_pass = 'stuck'; bd.saveActive(dir, cur); return 'stuck'; }
+  bd.emit(dir, cur.run, [['TRY_RESULT', { result: 'fail', blob: bd.blob(dir, 'The checks fail on the code as it stands, before anything is changed. They said:\n' + said) }, bug.id]]);
+  cur.first_pass = 'red';
+  cur.first = bug.id;
+  bd.saveActive(dir, cur);
+  return 'red';
 }
 
 /** The gate passed its review: combine with what others merged, check again, advance the shared main,
@@ -1495,7 +1569,8 @@ function toPitcher(dir, spec, local) {
   local.validate_before = bd.dirtyPaths(dir).filter((f) => !f.startsWith(va.DIR + '/'))
     .map((f) => [f, fs.existsSync(path.join(dir, f)) && fs.statSync(path.join(dir, f)).isFile() ? fs.statSync(path.join(dir, f)).mtimeMs : 0]);
   sp.writeLocal(dir, local);
-  fs.writeFileSync(path.join(ml.spoolDir(dir), 'landing-brief.md'), va.brief(dir, spec, local.validate_notes || [], local.validate_look || null));
+  fs.writeFileSync(path.join(ml.spoolDir(dir), 'landing-brief.md'), va.brief(dir, spec, local.validate_notes || [], local.validate_look || null)
+    + (mk.rulesSection(path.dirname(ml.settingsPath())) ? '\n' + mk.rulesSection(path.dirname(ml.settingsPath())) + '\n' : ''));
   bd.writeRole(dir, 'pitcher');
   hint('brief', path.join(ml.spoolDir(dir), 'landing-brief.md'));
   hint('roles', ml.spoolDir(dir));
@@ -1700,6 +1775,7 @@ async function cmdValidate(argv) {
         hint('next', 'wait');
       }
       process.stdout.write(out.join('\n') + '\n');
+      nudge(dir);
       return 0;
     }
     if (sub === 'anyway') {
@@ -1748,6 +1824,7 @@ async function cmdValidate(argv) {
       if (!process.env.COHDIT_PROBES) tools.openUrl(va.url(dir));
       process.stdout.write('"' + r.headline + '"\n' + r.look + '\n\nYour landing page is open in your browser: ' + va.url(dir) + '\n'
         + 'This is what strangers will see. Tell me anything to change, or say "put it live".\n');
+      nudge(dir);
       hint('next', 'person');
       return 0;
     }
@@ -1970,6 +2047,12 @@ function cmdBuild(argv) {
         bd.saveActive(dir, cur);
       }
       if (fixDue(dir, cfg)) hint('hint', 'fix_due');
+      // Before any lane opens: do the checks pass on the code as it stands? (firstPass)
+      if (!cur.lead && !cur.first_pass && !Object.keys(cur.open || {}).length && firstPass(dir, cur, spec, cfg, lvl) === 'stuck') {
+        hint('run', cur.run);
+        stopRun(dir, cur, 'checks', lvl);
+        return 0;
+      }
       if (!cur.lead && cur.remote && bd.hasRemote(dir)) {        // more makers at once, each in a lane of its own; narrowed: no more
         const lanes = bd.openLanes(dir, cur, spec, bd.readCfg(dir), session, cur.narrow ? 1 : bd.laneCount(bd.readCfg(dir), spec, bd.itemStatus(dir, spec), cur.want && cur.want.items !== null ? { items: Math.max(1, cur.want.items - (cur.picked || []).length), only: cur.want.only } : cur.want));
         if (lanes.length) hint('lanes', lanes.join(','));
@@ -1982,7 +2065,7 @@ function cmdBuild(argv) {
       return 0;
     }
     const cur = needRun(dir);
-    const spec = sp.load(dir);
+    let spec = sp.load(dir);
     const cfg = bd.readCfg(dir);
     hint('dir', dir);
     hint('run', cur.run);
@@ -2020,6 +2103,14 @@ function cmdBuild(argv) {
       // A lane takes nothing new once the lead stopped, narrowed to one lane, or let it go.
       if (cur.lead && (lead.cur.stop || lead.cur.narrow || !(lead.cur.lanes || []).includes(dir))) { hint('next', 'close'); return 0; }
       let busy = group.some((g) => g.dir !== dir && Object.keys(g.cur.open || {}).length);   // another lane is mid-thing
+      // The first pass (firstPass) is the lead's, made at open; a lane takes nothing while its bug is being fixed.
+      if (cur.lead) {
+        if (lead.cur.first_pass === 'red' && lead.cur.first && !['done', 'tried'].includes(bd.itemStatus(home, sp.load(home)).get(lead.cur.first))) { hint('next', 'wait'); return 0; }
+      } else if (!cur.first_pass) {
+        const fp = firstPass(dir, cur, spec, cfg, lvl);
+        if (fp === 'stuck') { stopRun(dir, cur, 'checks', lvl); return 0; }
+        if (fp === 'red') spec = sp.load(dir);                 // the bug it filed is on the list now
+      }
       const ease = (cause) => {                                  // a cap: lanes finish what they hold; the lead stops last
         if (cur.lead) { hint('next', 'close'); return 0; }
         if (busy) { hint('next', 'wait'); return 0; }
@@ -2057,6 +2148,12 @@ function cmdBuild(argv) {
           cands = bd.candidates(dir, spec, status, claims).filter((i) => !held.has(i.id) && bd.wanted(want, i));
         }
         if (!cands.length) break;
+        if (cur.first) {                                         // the first pass's bug before anything else; once it is built, the rest
+          const fs1 = status.get(cur.first);
+          if (fs1 === 'blocked') { stopRun(dir, cur, 'checks', lvl); return 0; }
+          if (cands.some((c) => c.id === cur.first)) cands = cands.filter((c) => c.id === cur.first);
+          else if (['done', 'tried'].includes(fs1)) { delete cur.first; bd.saveActive(dir, cur); }
+        }
         const it = cands[0];
         const b = bd.branchFor(it);
         try { start = bd.startItem(dir, b, base, it.id); } catch (e) {
@@ -2079,7 +2176,9 @@ function cmdBuild(argv) {
         hint('next', 'close');
         return 0;
       }
-      const first = e2.enabled(cfg) ? 'tester' : 'maker';        // with browser checks, the test is written before the thing
+      // With browser checks, the test is written before the thing. Not for the first pass's bug: the tests that already
+      // exist are its check, and there is no new behaviour to write one for.
+      const first = e2.enabled(cfg) && picked.id !== cur.first ? 'tester' : 'maker';
       cur.open[picked.id] = { branch, base, start, fork: bd.headSha(dir, base), picked_at: ml.utcNow(), rounds: 0, contract: 0, phase: first, commits: [] };
       cur.picked.push(picked.id);
       const recs = bd.emit(dir, cur.run, [['PICK', { branch, fork: bd.headSha(dir, base) }, picked.id], ['DISPATCH', { agent: first, model: dispModel(dir, first) }, picked.id]]);
@@ -2405,6 +2504,7 @@ function endTry(dir, t, lvl) {
   tr.end(dir, t, 'ok');
   tryDigest(dir, t.run, lvl);
   const failed = Object.values(t.results || {}).includes('fail');
+  if (!failed) nudge(dir);
   const left = t.items.filter((id) => !t.results[id] && !(sp.load(dir).items.find((i) => i.id === id) || {}).device).length;   // a device check never blocks share
   hint('next', failed ? 'build' : left ? 'none' : 'share');
   return failed ? 1 : 0;
@@ -3088,9 +3188,11 @@ function cmdStatus(rest) {
     if (va.locked(spec)) {                                       // the landing page's test comes before everything else
       const v = spec.validate;
       process.stdout.write(v.live ? 'Landing page: ' + v.live.url + ', ' + (v.count || 0) + ' of ' + v.goal + ' sign-ups when last counted. Say "how\'s my page doing" for the latest.\n' : validateStop(spec));
+      nudge(dir);
       hint('next', 'validate');
       return 0;
     }
+    nudge(dir);
     hint('next', left ? 'build' : toTry ? 'try' : 'none');
     if (mt.status() === 'on') mt.flush().catch(() => {});   // numbers left from an offline run
     return 0;

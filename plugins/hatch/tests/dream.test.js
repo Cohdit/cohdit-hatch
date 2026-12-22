@@ -300,3 +300,24 @@ test('a change takes off a thing not built yet, even one a build started and set
   sp.applyChange(spec, { add: [{ title: 'Sign in again', criteria: ['c'] }] });
   assert.equal(spec.items[2].id, 'ITEM-006', 'a taken-off id is never given again');
 });
+
+test('idea new: in a repository the session is working in, the idea lives there and not under ~/Hatch', () => {
+  const h = home();
+  const repo = path.join(h.dir, 'code', 'my-app');
+  fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+  H.git(['init', '-q', '-b', 'main'], repo);
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'dist/\n');
+  const r = H.run('hatch.js', ['idea', 'new', 'My App'], { cwd: path.join(repo, 'src'), env: h.env });
+  assert.equal(r.code, 0, r.err);
+  const dir = /^dir=(.*)$/m.exec(r.err)[1];
+  assert.equal(fs.realpathSync(dir), fs.realpathSync(repo), 'the repository root, from a folder inside it');
+  assert.ok(fs.existsSync(path.join(repo, '.cohdit', 'spec.json')));
+  assert.ok(!fs.existsSync(path.join(h.dir, 'Hatch', 'my-app')), 'no second copy under ~/Hatch');
+  const gi = fs.readFileSync(path.join(repo, '.gitignore'), 'utf8');
+  assert.match(gi, /^dist\/$/m, 'what was there is kept');
+  assert.match(gi, /^\.env\*$/m, 'what Hatch needs ignored is added');
+  // A repository that already holds an idea: a second idea gets a folder of its own.
+  const two = H.run('hatch.js', ['idea', 'new', 'Other Thing'], { cwd: repo, env: h.env });
+  assert.equal(path.basename(/^dir=(.*)$/m.exec(two.err)[1]), 'other-thing');
+  assert.match(/^dir=(.*)$/m.exec(two.err)[1], /Hatch/);
+});

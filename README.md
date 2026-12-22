@@ -25,8 +25,8 @@ resets; nothing is lost, and Hatch carries on from where it stopped when you com
 
 What Hatch touches: it signs you in to two free accounts you own, GitHub, where your code is kept,
 and Vercel, where your link lives. It never sees or stores a password. Everything it builds is in
-your accounts and is yours. While it builds, it edits files inside its own Hatch folder on your computer
-without asking you each time; it touches nothing outside that folder. One exception: to read your weekly
+your accounts and is yours. While it builds, it edits files inside your idea's folder without asking you each time; it touches
+nothing outside it. That folder is the project you opened Claude in, or a Hatch folder it makes for you. One exception: to read your weekly
 limit, setup puts a small recorder in front of Claude Code's status line (the only place Claude Code shows
 it). Your status line looks the same, and saying "stop recording my limit" takes it out. There are two kinds
 of idea it will not build; see the end of this page.
