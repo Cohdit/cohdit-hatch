@@ -337,6 +337,16 @@ test('the permission hook refuses, in any mode, an edit of Hatch\'s own settings
   const hp = path.join(H.S, 'hatch.js');
   const As = (agent_type, tool_name, tool_input) => hatch.denyDecision({ agent_type, tool_name, tool_input }, projects, '/Users/p', hp);
   assert.match(As('hatch:maker', 'Bash', { command: 'git commit -am x' }), /nothing else/);
+  // Never the idea, a try or a share; never Hatch's settings under another spelling or in a folder further down.
+  for (const c of ['share go', 'idea agree --local', 'build close', 'build built ITEM-001', 'try pass']) assert.match(As('hatch:maker', 'Bash', { command: 'node "' + hp + '" ' + c + ' --dir "/Users/p/Hatch/abc-friends"' }), /not its to make/, c);
+  assert.match(As('hatch:runner', 'Bash', { command: 'node "' + hp + '" share go --dir "/Users/p/Hatch/abc-friends"' }), /not its to make/);
+  assert.equal(As('hatch:runner', 'Bash', { command: 'node "' + hp + '" build next --dir "/Users/p/Hatch/abc-friends"' }), null);
+  assert.equal(As('hatch:maker', 'Bash', { command: 'node "' + hp + '" build tool --dir "/Users/p/Hatch/abc-friends" -- node -p 1' }), null);
+  assert.match(As('hatch:maker', 'Write', { file_path: '/Users/p/Hatch/abc-friends/.COHDIT/config.json' }), /only through its script/);
+  assert.match(As('hatch:maker', 'Write', { file_path: '/Users/p/Hatch/abc-friends/sub/.cohdit/config.json' }), /only through its script/);
+  assert.match(As('hatch:maker', 'Write', { file_path: '/Users/p/Hatch/abc-friends/.git/hooks/pre-commit' }), /history/);
+  assert.match(D('Write', '/Users/p/Hatch/abc-friends/.Cohdit/config.json'), /only through its script/);
+  assert.match(D('Write', '/Users/p/Hatch/abc-friends/sub/.cohdit/spec.json'), /only through its script/);
   assert.match(As('hatch:maker', 'Bash', { command: 'cat /Users/p/.cohdit/held/abc/ITEM-001/e2e/item-001.spec.ts' }), /nothing else/);
   assert.equal(As('hatch:maker', 'Bash', { command: 'node "' + hp + '" build verify --dir "/Users/p/Hatch/abc-friends"' }), null);
   assert.match(As('hatch:maker', 'Write', { file_path: '/Users/p/Hatch/abc-friends/e2e/item-001.spec.ts' }), /not the maker/);

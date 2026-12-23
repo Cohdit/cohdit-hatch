@@ -789,7 +789,11 @@ function buildDir(rest) {
     if (fetched) { hint('hint', 'fetched'); return fetched; }
     throw new sp.Invalid('no idea called "' + name + '" here or in your GitHub account');
   }
-  return sp.findProject(opt(rest, '--dir'), process.cwd());
+  const dir = sp.findProject(opt(rest, '--dir'), process.cwd());
+  // A folder inside a project is not a project: settings written there would stand in for the reviewed ones.
+  const top = bd.git(['rev-parse', '--show-toplevel'], dir, false);
+  if (top && realPath(top.trim()) !== realPath(dir)) throw new sp.Invalid('that folder is part of another project, not an idea of its own');
+  return dir;
 }
 
 function needRun(dir) {
@@ -1105,7 +1109,12 @@ function verifyNow(dir, cur, cfg, lvl, quiet, once, real) {
   const env = Object.assign({}, process.env, { PATH: tools.pathWithExtras(), CI: '1' });
   // A local idea's setup is not done until its file says how it is checked (lib/local.js): the builder reads why.
   const unset = lc.isLocal(cfg) && !lc.isSet(cfg) ? lc.problems(lc.read(dir)) : [];
-  const r = unset.length ? { status: 1, stdout: unset.join('\n'), stderr: '' } : spawnSync(cfg.verify, { cwd: dir, shell: true, encoding: 'utf8', timeout: bd.LONG_MS, env });
+  if (lc.isLocal(cfg) && !lc.isSet(cfg) && (bd.git(['check-ignore', lc.FILE], dir, false) || '').trim()) unset.push(lc.FILE + ' is ignored by git: it must be committed with the setup');
+  const checks = () => spawnSync(cfg.verify, { cwd: dir, shell: true, encoding: 'utf8', timeout: bd.LONG_MS, env: lc.isLocal(cfg) ? lc.env(env) : env });
+  // A local idea's checks are the builder's own programs: they get none of the person's keys, and cannot rewrite Hatch's settings.
+  const headWas = lc.isLocal(cfg) ? bd.git(['rev-parse', 'HEAD'], dir, false) : null;
+  let r = unset.length ? { status: 1, stdout: unset.join('\n'), stderr: '' } : lc.isLocal(cfg) ? lc.guarded(sp.cohditDir(dir), checks).result : checks();
+  if (lc.isLocal(cfg) && bd.git(['rev-parse', 'HEAD'], dir, false) !== headWas) r = { status: 1, stdout: 'the checks committed or moved this branch; committing is the gate\'s alone', stderr: '' };
   let rc = r.status === null ? 1 : r.status;
   const dur_s = Math.max(0, Math.round((Date.now() - t0) / 1000));
   let tail = ((r.stdout || '') + (r.stderr || '')).trim().split('\n').slice(-60).join('\n');
@@ -1174,21 +1183,19 @@ function firstPass(dir, cur, spec, cfg, lvl) {
 
 /** A local idea's setup passed: its file is copied into Hatch's own settings, and the gate runs that copy from now
  *  on, so no later change weakens the checks by editing the file. */
-function keepSetup(dir) {
-  const h = lc.read(dir);
+function keepSetup(dir, setup) {
+  const h = lc.parse(bd.git(['show', bd.mainBranch(dir) + ':' + lc.FILE], dir, false));   // the file as reviewed and landed, never a copy lying in the folder
   if (!h || lc.problems(h).length) return;
   const cfg = bd.readCfg(dir);
-  cfg.local = lc.clean(h);
+  if (setup && !lc.isSet(cfg)) cfg.local = lc.clean(h);
+  else if (lc.isSet(cfg)) cfg.local = lc.later(cfg.local, h);    // a later thing: a program it named counts now that it is reviewed; the checks stay
+  else return;
   bd.saveCfg(dir, cfg);
 }
 
 /** A local idea is built from nothing: no starter is fetched. Its first thing is its setup, and everything else
  *  waits for it. True when the setup thing was added now. */
 function setupThing(dir, spec, cfg) {
-  if (bd.fullSha(dir, 'HEAD') === null) {                        // a folder with no history yet: the build needs one commit to branch from
-    bd.git(['add', '-A'], dir);
-    bd.git(['commit', '-q', '--allow-empty', '-m', 'Hatch: the first version, empty'], dir);
-  }
   if (lc.isSet(cfg) || spec.items.some((i) => i.setup)) return false;
   const st = bd.itemStatus(dir, spec);
   const it = { id: sp.nextId(spec), title: lc.SETUP_TITLE, criteria: [lc.SETUP_CHECK], source: 'inferred', setup: true };
@@ -1256,7 +1263,7 @@ function gate(dir, cur, spec, item, lvl, lead) {
   if (o.e2e && o.e2e.stand_ins && o.e2e.stand_ins.length) { fs.mkdirSync(path.dirname(stood), { recursive: true }); fs.writeFileSync(stood, o.e2e.stand_ins.join('\n') + '\n'); } else fs.rmSync(stood, { force: true });
   const recs = (lead || []).concat([['GATE', { result: 'pass' }, item], ['DONE', done, item]]);
   const written = bd.emit(dir, cur.run, recs);
-  if ((spec.items.find((i) => i.id === item) || {}).setup) keepSetup(dir);
+  if (lc.isLocal(cfg) && o.reviewed) keepSetup(dir, !!(spec.items.find((i) => i.id === item) || {}).setup);   // only what a reviewer read is kept
   bd.releaseClaim(dir, o.branch);
   bd.git(['branch', '-q', '-D', o.branch], dir, false);
   e2.drop(dir, item);
@@ -2012,6 +2019,12 @@ function cmdBuild(argv) {
         cur = null;
       }
       hint('dir', dir);
+      // A local idea in a folder with no history: one commit to branch from, holding Hatch's own files and nothing else.
+      // What is already in the folder is the person's, so it is never added for them; the check below stops on it.
+      if (bd.fullSha(dir, 'HEAD') === null && lc.isLocal(bd.readCfg(dir))) {
+        for (const f of ['.gitignore', ml.COHDIT_DIR]) if (fs.existsSync(path.join(dir, f))) bd.git(['add', '--', f], dir, false);
+        bd.git(['commit', '-q', '--allow-empty', '-m', 'Hatch: the first version, empty'], dir);
+      }
       const born = bd.fullSha(dir, 'HEAD') !== null;
       const openItems = cur ? Object.keys(cur.open || {}) : [];
       if (born && !openItems.length && /^item\//.test(bd.currentBranch(dir) || '')) {   // a crashed run's half work is Hatch's, not the person's
@@ -2079,8 +2092,9 @@ function cmdBuild(argv) {
       else if (!Object.keys(cur.open || {}).length) bd.ensureLineCoverage(dir);
       if (bd.isPrimary(dir)) bd.sweepSideCopies(dir, spec);
       if (!cur.remote) {                                         // tried again on every open until the shared copy exists
-        const result = bd.ensureRepo(dir, spec, cfg, doc.runner());
-        if (result) bd.emit(dir, cur.run, [['PUSH', { branch: 'main', result }]]);
+        // A local idea was agreed as "nothing goes online": no copy is made in the person's account. One they made themselves is used.
+        const result = lc.isLocal(cfg) ? (bd.hasRemote(dir) ? null : 'no_remote') : bd.ensureRepo(dir, spec, cfg, doc.runner());
+        if (result && !lc.isLocal(cfg)) bd.emit(dir, cur.run, [['PUSH', { branch: 'main', result }]]);
         else if (bd.hasRemote(dir) && !bd.remoteMain(dir)) bd.gitNet(['push', '-q', '-u', 'origin', 'main'], dir);
         cur.remote = result === null || result === 'ok';
         if (result === 'no_remote') cur.said_no_remote = true;
@@ -2286,10 +2300,15 @@ function cmdBuild(argv) {
         hint('hint', 'not_on_list');
         return 64;
       }
-      const env = Object.assign({}, process.env, { PATH: tools.pathWithExtras(), CI: '1' });
-      const r = spawnSync(name, parts.slice(1), { cwd: dir, shell: false, encoding: 'utf8', timeout: bd.LONG_MS, env });
+      const env = lc.env(process.env, { PATH: tools.pathWithExtras(), CI: '1' });   // none of the person's keys or sign-ins
+      const refs = () => bd.git(['rev-parse', 'HEAD'], dir, false);   // this folder's own line: only the gate moves it
+      const was = refs();
+      const g = lc.guarded(sp.cohditDir(dir), () => spawnSync(name, parts.slice(1), { cwd: dir, shell: false, encoding: 'utf8', timeout: bd.LONG_MS, env }));
+      const r = g.result;
       const said = ((r.stdout || '') + (r.stderr || '') + (r.error ? '\n' + r.error.message : '')).trim().split('\n').slice(-80).join('\n');
       if (said) process.stdout.write(said + '\n');
+      if (g.back) { process.stderr.write('hatch: Hatch\'s own settings are not yours to change; they were put back\n'); hint('hint', 'protected'); return 1; }
+      if (refs() !== was) { process.stderr.write('hatch: that run committed or moved a branch. Committing is the gate\'s: use `build commit`.\n'); hint('hint', 'protected'); return 1; }
       return r.status === 0 ? 0 : 1;
     }
     if (sub === 'tested') {                                      // the tester's report: its one file is checked, seen to fail, and held
@@ -2413,11 +2432,14 @@ function cmdBuild(argv) {
         const risk = bd.risk(r.change, files, spec, diff, bd.dependencies(dir));
         lead.push(['RISK', { tier: risk.tier, signals: risk.signals.join(',') }, item]);
         const lenses = bd.lensesFor(risk);
+        // What a local idea runs, checks with and installs is never taken unread: a change to its file is always reviewed.
+        if (lc.isLocal(cfg) && files.includes(lc.FILE)) for (const a of ['checker', 'lens-security']) if (!lenses.includes(a)) lenses.push(a);
         if (!lenses.length) return gate(dir, cur, spec, item, lvl, lead);
         fs.writeFileSync(bd.diffPath(dir, item), diff + heldTestText(dir, item, o) + mk.reviewSection(dir, item) + lookText(dir, cfg, item, o, lenses) + roundText(o, cfg));
         for (const a of lenses) lead.push(['DISPATCH', { agent: a, model: dispModel(dir, a) }, item]);
         o.phase = 'review';
         o.review = { expected: lenses, got: {} };
+        o.reviewed = true;
         bd.saveActive(dir, cur);
         const written = bd.emit(dir, cur.run, lead);
         say(dir, written.filter((x) => x.c === 'DISPATCH').slice(0, 1), lvl);   // one line for the whole review, however many lenses
@@ -2817,7 +2839,27 @@ function cmdShare(argv) {
       const here = cfg.local || {};
       if (!lc.isSet(cfg)) { process.stdout.write('Nothing is built yet. Say "build it".\n'); hint('next', 'build'); return 1; }
       if (!here.install) { process.stdout.write('This runs on your own computer, so there is nothing to put online.' + howToRun(here)); hint('hint', 'local'); return 0; }
-      const env = Object.assign({}, process.env, { PATH: tools.pathWithExtras() });
+      if (sub !== 'open' && sub !== 'go') {                       // a no runs nothing, and the question is forgotten
+        fs.rmSync(path.join(ml.spoolDir(dir), 'install-asked.json'), { force: true });
+        process.stdout.write('It stays as it is. Say "share it" to keep it on this computer.\n'); hint('hint', 'local'); return 0;
+      }
+      if (spec.refused) { say(dir, [bd.stopBefore(dir, 'refused', {}, 'share').stop], lvl); hint('hint', 'refused'); return 5; }
+      const busy = bd.active(dir);
+      if (busy && busy.skill === 'build' && ml.hoursBetween(ml.parseTs(ml.utcNow()), ml.parseTs(busy.started)) <= ml.STALE_RUN_H) { sayWord(dir, lvl, 'stillBuilding'); hint('hint', 'busy'); return 1; }   // half-built work is not installed
+      // What is installed is what was reviewed: the main line, with nothing changed since.
+      if (bd.currentBranch(dir) !== bd.mainBranch(dir) || bd.dirtyPaths(dir).length) { process.stdout.write('Something here changed since it was built. Say "build it" first.\n'); hint('hint', 'dirty_tree'); return 1; }
+      const asked = path.join(ml.spoolDir(dir), 'install-asked.json');
+      const stamp = { cmd: require('crypto').createHash('sha256').update(here.install).digest('hex'), main: bd.fullSha(dir, bd.mainBranch(dir)) };
+      if (sub === 'open') {                                       // the one yes: nothing is put on the computer for good without it
+        fs.writeFileSync(asked, JSON.stringify(stamp) + '\n');
+        process.stdout.write('This puts it on your computer for good, and nothing goes online.\nIt runs: ' + here.install + '\nGo ahead?\n');
+        hint('hint', 'local'); hint('next', 'ask');
+        return 0;
+      }
+      const shown = ml.readJson(asked, null);
+      fs.rmSync(asked, { force: true });                           // one yes, one install
+      if (!shown || shown.cmd !== stamp.cmd || shown.main !== stamp.main) { process.stdout.write('Say "share it" and I\'ll ask first.\n'); hint('hint', 'no_run'); return 2; }
+      const env = lc.env(process.env, { PATH: tools.pathWithExtras() });
       const r = spawnSync(here.install, { cwd: dir, shell: true, encoding: 'utf8', timeout: bd.LONG_MS, env });
       if (r.status !== 0) {
         process.stderr.write('hatch: ' + ((r.stdout || '') + (r.stderr || '')).trim().split('\n').slice(-12).join('\n') + '\n');
@@ -2952,6 +2994,30 @@ function cmdShare(argv) {
 // --- the permission hook --------------------------------------------------------------------------
 
 const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+const MAKER_CALLS = ['verify', 'commit', 'tool', 'add'];   // the maker's whole job at the script; the runner's is `build`
+
+/** A path as the disk has it: links followed as far as the path exists, so a second name for a folder is no way round
+ *  a rule. */
+function realPath(p) {
+  let head = path.resolve(p);
+  const tail = [];
+  for (;;) {
+    try { return path.join(fs.realpathSync(head), ...tail); } catch (e) { /* not there yet: try its parent */ }
+    const up = path.dirname(head);
+    if (up === head) return path.resolve(p);
+    tail.unshift(path.basename(head));
+    head = up;
+  }
+}
+/** Its parts in lower case: a disk that ignores case must not let `.COHDIT` or `.Git` past a rule. */
+function parts(p) { return p.split(path.sep).map((x) => x.toLowerCase()); }
+function inside(abs, root) { const a = parts(abs).join('/'), r = parts(root).join('/'); return a === r || a.startsWith(r + '/'); }
+
+/** The verb and sub-command of an allowed call of this script: ['build', 'verify']. */
+function callOf(command) {
+  const m = /hatch\.js["']?\s+([a-z]+)(?:\s+([a-z]+))?/.exec(String(command || ''));
+  return m ? [m[1], m[2] || ''] : ['', ''];
+}
 const READ_TOOLS = ['Read', 'Glob', 'Grep'];     // a maker in a second lane works in a side copy outside the session's folder
 
 /** Why a tool call may run without asking, or null. Two shapes only: one plain call of this very
@@ -2982,10 +3048,10 @@ function allowDecision(h, projects, hatchPath) {
   if (EDIT_TOOLS.includes(tool) || READ_TOOLS.includes(tool)) {
     const fp = inp.file_path || inp.notebook_path || inp.path;
     if (!fp) return null;
-    const abs = path.resolve(fp);
-    if (abs.split(path.sep).includes('.git') || /(^|[\\/])\.env(\.|$)/.test(abs)) return null;
+    const abs = realPath(fp);
+    if (parts(abs).includes('.git') || /(^|[\\/])\.env(\.|$)/i.test(abs)) return null;
     for (const p of projects) {
-      const root = path.resolve(p);
+      const root = realPath(p);
       if (abs === root || abs.startsWith(root + path.sep)) return READ_TOOLS.includes(tool) ? 'Hatch: reading inside its own project folder' : 'Hatch: a file inside its own project folder';
     }
   }
@@ -3005,8 +3071,15 @@ function denyDecision(h, projects, home, hatchPath) {
   if (role) {
     const who = role[1];
     if (tool === 'Bash' && (who === 'maker' || who === 'runner') && hatchPath && !allowDecision(h, projects, hatchPath)) return 'Hatch: the ' + who + ' runs Hatch\'s own script, one call at a time, and nothing else';
+    if (tool === 'Bash' && (who === 'maker' || who === 'runner') && hatchPath) {   // and only its own part of the script: never the idea, a try or a share
+      const [verb, sub] = callOf(inp.command);
+      if (verb !== 'build' || (who === 'maker' && !MAKER_CALLS.includes(sub))) return 'Hatch: the ' + who + ' builds; that call is not its to make';
+    }
     const target = inp.file_path || inp.notebook_path;
     if (EDIT_TOOLS.includes(tool) && target) {
+      const seg = parts(realPath(target));
+      if (seg.includes(ml.COHDIT_DIR.toLowerCase())) return 'Hatch: its own records and settings change only through its script';
+      if (seg.includes('.git')) return 'Hatch: the project\'s history is not an agent\'s to edit';
       const rel = path.resolve(target).split(path.sep).join('/');
       const test = /\/e2e\/[^/]+$|\/playwright\.config\.[^/]+$/.test(rel);
       if (who === 'maker' && test) return 'Hatch: the browser tests are not the maker\'s to write or change';
@@ -3019,13 +3092,13 @@ function denyDecision(h, projects, home, hatchPath) {
   if (!EDIT_TOOLS.includes(tool) && !READ_TOOLS.includes(tool)) return null;
   const fp = inp.file_path || inp.notebook_path || inp.path;
   if (!fp) return null;
-  const abs = path.resolve(fp);
-  const held = path.join(path.resolve(home), '.cohdit', 'held');
-  if (abs === held || abs.startsWith(held + path.sep)) return 'Hatch: the browser tests are held here until the thing passes them; they are not read or changed before then';
+  const abs = realPath(fp);
+  const held = path.join(realPath(home), '.cohdit', 'held');
+  if (inside(abs, held)) return 'Hatch: the browser tests are held here until the thing passes them; they are not read or changed before then';
   if (!EDIT_TOOLS.includes(tool)) return null;
-  for (const p of projects) {
-    const own = path.join(path.resolve(p), ml.COHDIT_DIR);
-    if (abs === own || abs.startsWith(own + path.sep)) return 'Hatch: its own records and settings change only through its script';
+  for (const p of projects) {                                    // anywhere under a project, in any letter case: a `.cohdit` of its own further down is no project
+    const root = realPath(p);
+    if (inside(abs, root) && parts(abs).slice(parts(root).length).includes(ml.COHDIT_DIR.toLowerCase())) return 'Hatch: its own records and settings change only through its script';
   }
   return null;
 }

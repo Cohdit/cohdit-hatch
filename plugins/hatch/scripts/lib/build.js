@@ -932,7 +932,7 @@ function localSection(dir, it, cfg, stack) {
         'Leave the person\'s own files in this folder as they are; add the usual ignore lines for what the tools produce.');
     }
   } else {
-    out.push('Chosen when this project was set up: ' + cfg.local.stack, 'Stay with it. Something new (a library, a second language) comes in only when this thing cannot be built without it; say what and why in `findings`, and add its program to `' + lc.FILE + '` "tools" if you must run it. The reviewer judges it by:', ...judged);
+    out.push('Chosen when this project was set up: ' + cfg.local.stack, 'Stay with it. Something new (a library, a second language) comes in only when this thing cannot be built without it; say what and why in `findings`, and add its program to `' + lc.FILE + '` "tools" if a later thing must run it: a new name counts once this thing has passed review, not before. The reviewer judges it by:', ...judged);
   }
   return out;
 }

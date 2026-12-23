@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.64 — safer tools for your own computer (2026-12-23)
+
+- A tool for your own computer stays there. Hatch no longer makes a private online copy of it.
+- Files already in your folder are never committed for you. The build stops and says so.
+- "Share it" asks before it puts anything on your computer for good, and shows what will run. A no runs nothing.
+- The builder's programs are given none of your keys or sign-ins.
+- A program the builder adds to its own list counts only after a reviewer has read the change.
+- The checks Hatch keeps come from the reviewed version of the project, and a run cannot rewrite them.
+- For every idea: the builder can no longer reach Hatch's own settings under another spelling or from a folder
+  inside the project, and it can call only its own part of Hatch, never a share or the idea.
+
 ## 0.0.63 — Hatch builds tools for your own computer (2026-12-23)
 
 - Hatch is not only for websites. An idea that runs on your own computer is agreed as one, with no hosting to choose.
