@@ -89,6 +89,7 @@ const STALE_CLAIM_H = 24;                        // a claim branch untouched thi
 const TOPIC = 'cohdit-hatch';                    // marks the repositories Hatch made, so another computer can find them
 const AGENTS = path.join(ml.PLUGIN, 'agents');
 const Invalid = sp.Invalid;
+const lc = require('./local');
 
 // --- files --------------------------------------------------------------------------------------
 
@@ -102,7 +103,8 @@ function readCfg(dir) {
   // default, and today's default applies.
   if (!cfg.caps_set) for (const k of USD_CAPS) delete mine[k];
   cfg.caps = Object.assign({}, DEFAULT_CAPS, mine);
-  if (!cfg.verify) cfg.verify = DEFAULT_VERIFY;
+  if (lc.isLocal(cfg)) cfg.verify = lc.verifyFor(dir, cfg);      // its own checks, never the starter's (lib/local.js)
+  else if (!cfg.verify) cfg.verify = DEFAULT_VERIFY;
   return cfg;
 }
 
@@ -908,6 +910,33 @@ function baselineFor(spec) {
   } catch (e) { return []; }
 }
 
+/** The technology section for an idea that runs on the person's own computer: chosen to suit the problem at its
+ *  setup, kept to after that (lib/local.js). */
+function localSection(dir, it, cfg, stack) {
+  const out = ['', '## Technology'];
+  const judged = (stack.criteria || []).map((c) => '- ' + c);
+  if (it.setup || !lc.isSet(cfg)) {
+    out.push('This idea runs on the person\'s own computer and is never put online. No technology is fixed for it: choose what suits this problem, not what is familiar. Read every thing on the list below first, and choose for the hardest one: if one of them needs something only the computer\'s own system offers, the choice must reach it.',
+      'Your choice is judged by these, in this order:', ...judged,
+      '- as few moving parts as the whole list needs: one language unless a thing cannot be done in it',
+      '- nothing the person must pay for, sign up to or keep running');
+    if (it.setup) {
+      out.push('', '## What setting it up means', 'Make the project from nothing in this folder: its layout, its test runner, and one real test that passes. Build none of the other things.',
+        'Then write `' + lc.FILE + '` at the top of the folder, one JSON object:',
+        '- `stack`: what it is built with and why that suits this idea, in one line.',
+        '- `verify`: the one command that runs every check and fails when any fails. It is run from this folder through a shell; the gate runs it before every commit, for this thing and every later one.',
+        '- `tools`: the programs you and later builders run to build and test, by name only (the compiler, the package tool, the test runner). The shared copy, the network and the shell are never among them.',
+        '- `run`: what the person types or does to start it, exactly.',
+        '- `install`: optional; the command that puts it on this computer for good.',
+        'The gate refuses a commit until the file is complete. Once this thing is done the file\'s `verify` is kept by Hatch and cannot be weakened later, so make it the whole truth now.',
+        'Leave the person\'s own files in this folder as they are; add the usual ignore lines for what the tools produce.');
+    }
+  } else {
+    out.push('Chosen when this project was set up: ' + cfg.local.stack, 'Stay with it. Something new (a library, a second language) comes in only when this thing cannot be built without it; say what and why in `findings`, and add its program to `' + lc.FILE + '` "tools" if you must run it. The reviewer judges it by:', ...judged);
+  }
+  return out;
+}
+
 function hatchCmd() { return 'node "' + path.join(ml.SCRIPTS, 'hatch.js') + '"'; }
 
 function brief(dir, spec, item, cfg, notes, status, advice, check) {
@@ -956,18 +985,24 @@ function brief(dir, spec, item, cfg, notes, status, advice, check) {
     out.push('', '## Learned on this project', 'Things set aside earlier, and why. Do not make the same mistake.');
     for (const x of lessonsHere) out.push('- "' + x.title + '" (' + x.reason + '): ' + x.text);
   }
-  out.push('', '## Technology', 'Only what is on this list. Anything else is a decision you do not take: leave it out and say so in `findings`.');
-  for (const cap of Object.keys(stack.capabilities || {})) {
-    for (const k of Object.keys(stack.capabilities[cap].options || {})) {
-      const o = stack.capabilities[cap].options[k];
-      out.push('- ' + cap + ': ' + o.name + (o.npm && o.npm.length ? ' (packages: ' + o.npm.join(', ') + ')' : '') + (o.note ? ' — ' + o.note : ''));
+  const local = lc.isLocal(cfg);
+  if (local) {
+    out.push(...localSection(dir, it, cfg, stack));
+  } else {
+    out.push('', '## Technology', 'Only what is on this list. Anything else is a decision you do not take: leave it out and say so in `findings`.');
+    for (const cap of Object.keys(stack.capabilities || {})) {
+      for (const k of Object.keys(stack.capabilities[cap].options || {})) {
+        const o = stack.capabilities[cap].options[k];
+        out.push('- ' + cap + ': ' + o.name + (o.npm && o.npm.length ? ' (packages: ' + o.npm.join(', ') + ')' : '') + (o.note ? ' — ' + o.note : ''));
+      }
     }
   }
   out.push('', '## The only commands you run', 'Everything else you do is reading and editing files. Run each exactly as written, on its own: no `cd` before it, nothing after it, no redirect.');
   out.push('- `' + H + ' verify --dir "' + dir + '"` runs the checks: ' + cfg.verify);
   out.push('- `' + H + ' commit --dir "' + dir + '" -m "<what changed>"` runs the checks and commits only when they pass. This is the only way to commit.');
-  out.push('- `' + H + ' add <package> --dir "' + dir + '"` installs a package from the list above. Nothing else can be installed.');
-  out.push('', '## Proof', 'Every check is proved by a test you can name in `criteria[].test`: a unit test where one fits, an integration test through the route or the data when the check crosses them. The gate refuses a commit under ' + (cfg.coverage_min || 0) + '% coverage' + (cfg.coverage_min ? '' : ' (not measured on this project)') + '. A problem-report page lives at /report (components/ReportLink.tsx links it); keep the link reachable from every page you add.');
+  if (local) out.push('- `' + H + ' tool --dir "' + dir + '" -- <program> <arguments>` runs one of this project\'s own programs in its folder (' + (lc.tools(dir, cfg).join(', ') || 'none named yet: ' + lc.FILE + ' "tools" names them') + '). No shell: one program, its arguments, nothing else.');
+  else out.push('- `' + H + ' add <package> --dir "' + dir + '"` installs a package from the list above. Nothing else can be installed.');
+  out.push('', '## Proof', 'Every check is proved by a test you can name in `criteria[].test`: a unit test where one fits, an integration test through the route or the data when the check crosses them. The gate refuses a commit under ' + (cfg.coverage_min || 0) + '% coverage' + (cfg.coverage_min ? '' : ' (not measured on this project)') + '.' + (local ? ' A check that needs the person\'s own hand (a finger on a sensor, a key pressed in another app) cannot be run by a test: prove everything up to that hand with tests, keep the part that needs it as thin as you can, and name it in `findings` so the person tries it.' : ' A problem-report page lives at /report (components/ReportLink.tsx links it); keep the link reachable from every page you add.'));
   if (check && check.spec) {
     out.push('', '## The browser check', 'A test of this thing in a real browser was written from the checks above before you started. You cannot see it and it is not yours to change. `verify` and `commit` run it, with the test of every thing finished before, against the built app, and print what did not pass: the check, what the browser saw, and what you may touch.',
       '- Never create or edit anything under `e2e/` or `playwright.config.*`: the change is put back and the commit refused.',

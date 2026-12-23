@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.63 — Hatch builds tools for your own computer (2026-12-23)
+
+- Hatch is not only for websites. An idea that runs on your own computer is agreed as one, with no hosting to choose.
+- The problem picks the technology. Nothing is fixed up front: the first step of the build sets the project up with
+  what suits your whole list, and a reviewer judges that choice.
+- The project's own checks run before every change is kept. Once setup is done, Hatch holds its own copy of them, so
+  a later step cannot weaken them.
+- The builder can run the project's own programs by name, and nothing else.
+- A tool only you will use skips the landing page. There are no strangers to ask.
+- "Let me try it" opens nothing for a tool like this; it gives you the checklist and how to start it.
+- "Share it" keeps it on your computer and puts nothing online.
+
 ## 0.0.62 — Hatch pushes you toward real users (2026-12-22)
 
 - When a stage has gone on too long, Hatch ends with one line telling you to move on: after five sittings shaping an

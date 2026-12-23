@@ -798,7 +798,7 @@ function viewStatus(c, a) {
   }
   if (!items.length) out.push('  Nothing planned yet.');
   if (lastShared) out.push('Live: ' + lastShared.f.url + ' (shared ' + c.ago(lastShared.ts) + ')');
-  else out.push(w.notShared);
+  else if (!spec.local) out.push(w.notShared);
   if (runs.length && tech) out.push(w.used(ml.fmtTokens(tokens, c.level === 'plain'), c.est(usd), runs.length) + (tech ? ' Prices of ' + (c.prices.date || '?') + (unpriced.size ? '; unpriced: ' + [...unpriced].sort().join(', ') : '') + '.' : ''));
   if (waiting.length) {
     out.push(w.waitingHead(waiting.length));
@@ -857,7 +857,7 @@ function statusPlain(c, a, items, waiting, live, lastShared, out) {
     section('Finished and tried', by.tried, (i) => i.title);
   }
   if (lastShared) out.push('Live: ' + lastShared.f.url + ' (shared ' + c.ago(lastShared.ts) + ')');
-  else if (a.all || by.tried.length) out.push(c.w.notShared);                  // sharing only matters once something passed its try
+  else if (!c.spec.local && (a.all || by.tried.length)) out.push(c.w.notShared);                  // sharing only matters once something passed its try
   const trying = live.some((run) => c.runs.get(run)[0].f.skill === 'try');
   if (by.toTry.length) out.push(trying ? c.w.tryAnswer : (a.all ? c.w.toTry(by.toTry.length) : c.w.toTry(by.toTry.length).replace(/\.$/, ' (or "status all" to list them).')));
   else if (trying) out.push(c.w.tryAnswer);

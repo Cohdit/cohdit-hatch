@@ -126,6 +126,7 @@ const { spawn, spawnSync } = require('child_process');
 const mk = require('./lib/mock');
 const va = require('./lib/validate');
 const pu = require('./lib/push');
+const lc = require('./lib/local');
 const ml = require('./lib/ledger');
 const cz = require('./lib/codes');
 const doc = require('./lib/doctor');
@@ -491,6 +492,11 @@ function cmdIdea(argv) {
       if (!stack.ok) problems.push('not on my list: ' + stack.off.join(', '));
       const hostingKey = opt(rest, '--hosting');
       const hosting = sp.loadHosting();
+      // An idea that runs on the person's own computer and is never put online: no hosting, no fixed technology
+      // (lib/local.js). `--mine`: it is for the person alone, so no stranger is asked whether they want it.
+      const here = hasOpt(rest, '--local') || spec.local === true;
+      const mine = hasOpt(rest, '--mine') || spec.mine === true;
+      if (here && (hostingKey || stackParts.length)) problems.push('an idea that runs on this computer has no hosting and no chosen stack');
       if (hostingKey && !hosting.options[hostingKey]) problems.push('hosting must be one of ' + Object.keys(hosting.options).join(', '));
       const team = opt(rest, '--team');                          // the team's slug, from the publishing tool's own list
       if (team !== undefined && !/^[A-Za-z0-9._-]{1,96}$/.test(team)) problems.push('--team needs the team\'s slug');
@@ -502,10 +508,12 @@ function cmdIdea(argv) {
         return 1;
       }
       const events = [];
-      const hKey = hostingKey || hosting.recommended || 'own_free';
-      events.push(['DECIDE', { type: 'hosting', choice: hKey, who: hostingKey ? 'you' : 'hatch' }]);
+      const hKey = here ? 'this_computer' : hostingKey || hosting.recommended || 'own_free';
+      if (here) spec.local = true;
+      if (mine) spec.mine = true;
+      events.push(['DECIDE', { type: 'hosting', choice: hKey, who: hostingKey || here ? 'you' : 'hatch' }]);
       spec.decisions = spec.decisions.filter((d) => d.type !== 'hosting' && d.type !== 'terms');
-      spec.decisions.push({ type: 'hosting', choice: hKey, who: hostingKey ? 'you' : 'hatch' });
+      spec.decisions.push({ type: 'hosting', choice: hKey, who: hostingKey || here ? 'you' : 'hatch' });
       for (const part of stackParts) {
         events.push(['DECIDE', { type: 'stack', choice: part, who: 'you' }]);
         spec.decisions.push({ type: 'stack', choice: part, who: 'you' });
@@ -513,13 +521,14 @@ function cmdIdea(argv) {
       events.push(['DECIDE', { type: 'scope', choice: 'agreed', who: 'you' }]);
       spec.rails = sp.railsFor(spec);
       spec.agreed = true;
-      const testFirst = !spec.validate && !(spec.mock && spec.mock.agreed) && !builtBefore(dir);   // a new idea proves people want it first
+      const testFirst = !mine && !spec.validate && !(spec.mock && spec.mock.agreed) && !builtBefore(dir);   // a new idea proves people want it first
       if (testFirst) spec.validate = { goal: va.GOAL, days: va.DAYS };
       events.push(['SPEC', { items: spec.items.length, gates_yes: spec.rails.length, held: spec.open_questions.length }]);
       events.push(['RUN_END', { outcome: 'ok' }]);
       sp.save(dir, spec);
       const cfg = ml.readJson(path.join(cd, 'config.json'), { v: 1 });
       cfg.hosting = Object.assign({}, (hosting.options[hKey] || {}).config || {}, team ? { scope: team } : {});
+      if (here) cfg.kind = 'local'; else delete cfg.kind;
       fs.writeFileSync(path.join(cd, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
       const local = sp.readLocal(dir);
       if (local.dream_run) appendEvents(cd, local.dream_run, events);
@@ -548,6 +557,7 @@ function builtBefore(dir) {
 /** A mock-up is owed: before the first build of an idea, and for the things a later, bigger change sent to be drawn. */
 function mockNeeded(dir, spec) {
   if ((spec.items || []).some((i) => i.mock === 'needed')) return true;
+  if (spec.local) return false;                                  // drawn only when the person asks: many have no screen at all
   return !(spec.mock && spec.mock.agreed) && !builtBefore(dir);
 }
 
@@ -1093,7 +1103,9 @@ function verifyNow(dir, cur, cfg, lvl, quiet, once, real) {
   const item = Object.keys(cur.open)[0] || null;
   const t0 = Date.now();
   const env = Object.assign({}, process.env, { PATH: tools.pathWithExtras(), CI: '1' });
-  const r = spawnSync(cfg.verify, { cwd: dir, shell: true, encoding: 'utf8', timeout: bd.LONG_MS, env });
+  // A local idea's setup is not done until its file says how it is checked (lib/local.js): the builder reads why.
+  const unset = lc.isLocal(cfg) && !lc.isSet(cfg) ? lc.problems(lc.read(dir)) : [];
+  const r = unset.length ? { status: 1, stdout: unset.join('\n'), stderr: '' } : spawnSync(cfg.verify, { cwd: dir, shell: true, encoding: 'utf8', timeout: bd.LONG_MS, env });
   let rc = r.status === null ? 1 : r.status;
   const dur_s = Math.max(0, Math.round((Date.now() - t0) / 1000));
   let tail = ((r.stdout || '') + (r.stderr || '')).trim().split('\n').slice(-60).join('\n');
@@ -1160,6 +1172,32 @@ function firstPass(dir, cur, spec, cfg, lvl) {
   return 'red';
 }
 
+/** A local idea's setup passed: its file is copied into Hatch's own settings, and the gate runs that copy from now
+ *  on, so no later change weakens the checks by editing the file. */
+function keepSetup(dir) {
+  const h = lc.read(dir);
+  if (!h || lc.problems(h).length) return;
+  const cfg = bd.readCfg(dir);
+  cfg.local = lc.clean(h);
+  bd.saveCfg(dir, cfg);
+}
+
+/** A local idea is built from nothing: no starter is fetched. Its first thing is its setup, and everything else
+ *  waits for it. True when the setup thing was added now. */
+function setupThing(dir, spec, cfg) {
+  if (bd.fullSha(dir, 'HEAD') === null) {                        // a folder with no history yet: the build needs one commit to branch from
+    bd.git(['add', '-A'], dir);
+    bd.git(['commit', '-q', '--allow-empty', '-m', 'Hatch: the first version, empty'], dir);
+  }
+  if (lc.isSet(cfg) || spec.items.some((i) => i.setup)) return false;
+  const st = bd.itemStatus(dir, spec);
+  const it = { id: sp.nextId(spec), title: lc.SETUP_TITLE, criteria: [lc.SETUP_CHECK], source: 'inferred', setup: true };
+  for (const i of spec.items) if (!i.device && !['done', 'tried'].includes(st.get(i.id))) i.depends = [...new Set((i.depends || []).concat([it.id]))];
+  spec.items.unshift(it);
+  sp.save(dir, spec);
+  return true;
+}
+
 /** The gate passed its review: combine with what others merged, check again, advance the shared main,
  *  record DONE. Three tries when main keeps moving. */
 function gate(dir, cur, spec, item, lvl, lead) {
@@ -1218,6 +1256,7 @@ function gate(dir, cur, spec, item, lvl, lead) {
   if (o.e2e && o.e2e.stand_ins && o.e2e.stand_ins.length) { fs.mkdirSync(path.dirname(stood), { recursive: true }); fs.writeFileSync(stood, o.e2e.stand_ins.join('\n') + '\n'); } else fs.rmSync(stood, { force: true });
   const recs = (lead || []).concat([['GATE', { result: 'pass' }, item], ['DONE', done, item]]);
   const written = bd.emit(dir, cur.run, recs);
+  if ((spec.items.find((i) => i.id === item) || {}).setup) keepSetup(dir);
   bd.releaseClaim(dir, o.branch);
   bd.git(['branch', '-q', '-D', o.branch], dir, false);
   e2.drop(dir, item);
@@ -2035,7 +2074,8 @@ function cmdBuild(argv) {
         hint('retried', again.join(','));
       }
       bd.setPointer(dir, cur.run, session);
-      if (bd.scaffold(dir, spec, cfg)) hint('hint', 'scaffolded');
+      if (lc.isLocal(cfg)) { if (setupThing(dir, spec, cfg)) hint('hint', 'setup'); }
+      else if (bd.scaffold(dir, spec, cfg)) hint('hint', 'scaffolded');
       else if (!Object.keys(cur.open || {}).length) bd.ensureLineCoverage(dir);
       if (bd.isPrimary(dir)) bd.sweepSideCopies(dir, spec);
       if (!cur.remote) {                                         // tried again on every open until the shared copy exists
@@ -2215,6 +2255,7 @@ function cmdBuild(argv) {
     if (sub === 'add') {
       const pkg = words(rest, VALUED)[0];
       if (!pkg) return fail('add needs a package name');
+      if (lc.isLocal(cfg)) return fail('this idea has no package list; run its own programs with: build tool <name> <arguments>');
       const allowed = new Set();
       const st = sp.loadStack();
       for (const cap of Object.keys(st.capabilities || {})) for (const k of Object.keys(st.capabilities[cap].options || {})) for (const n of st.capabilities[cap].options[k].npm || []) allowed.add(n);
@@ -2233,6 +2274,23 @@ function cmdBuild(argv) {
       const r = doc.realRun('npm', ['install', '--no-audit', '--no-fund', pkg], { cwd: dir, timeout: bd.LONG_MS });
       if (r.code !== 0) { process.stderr.write((r.err || r.out).trim().split('\n').slice(-3).join('\n') + '\n'); return 1; }
       return 0;
+    }
+    if (sub === 'tool') {                                        // a local idea's own program, by name, in its folder, with no shell
+      if (!lc.isLocal(cfg)) return fail('tool is for an idea that runs on this computer');
+      const at = rest.indexOf('--');
+      const parts = (at >= 0 ? rest.slice(at + 1) : words(rest, VALUED));
+      const name = parts[0];
+      const may = lc.tools(dir, cfg);
+      if (!name || !may.includes(name)) {
+        process.stderr.write('hatch: ' + (name ? name + ' is not a program this project named' : 'tool needs a program name') + '. ' + lc.FILE + ' "tools" lists: ' + (may.join(', ') || 'none yet') + '\n');
+        hint('hint', 'not_on_list');
+        return 64;
+      }
+      const env = Object.assign({}, process.env, { PATH: tools.pathWithExtras(), CI: '1' });
+      const r = spawnSync(name, parts.slice(1), { cwd: dir, shell: false, encoding: 'utf8', timeout: bd.LONG_MS, env });
+      const said = ((r.stdout || '') + (r.stderr || '') + (r.error ? '\n' + r.error.message : '')).trim().split('\n').slice(-80).join('\n');
+      if (said) process.stdout.write(said + '\n');
+      return r.status === 0 ? 0 : 1;
     }
     if (sub === 'tested') {                                      // the tester's report: its one file is checked, seen to fail, and held
       const item = words(rest, VALUED)[0];
@@ -2530,6 +2588,11 @@ function appStop(dir, lvl, detail) {
   return 1;
 }
 
+/** How the person starts a thing that runs on their own computer, as its setup wrote it. */
+function howToRun(here) {
+  return here.run ? '\nTo start it: ' + here.run + '\n' : '';
+}
+
 async function cmdTry(argv) {
   const session = opt(argv, '--session') || null;
   const args = stripOpt(argv, '--session');
@@ -2559,10 +2622,12 @@ async function cmdTry(argv) {
       // A run is fresh until its first record is written: a start cut off while waiting for the app
       // has the app on disk but no RUN_START yet, and must not be taken for a running try.
       const fresh = !t || !bd.allRecords(dir).some((r) => r.r === t.run);
-      if (t && !fresh && tr.appAlive(t) && await tr.taken(t.port)) {   // already running: the list again, as it stands
+      const here = lc.isLocal(bd.readCfg(dir)) ? bd.readCfg(dir).local || {} : null;   // runs on this computer: nothing to start or open
+      if (t && !fresh && (here ? t.local : tr.appAlive(t) && await tr.taken(t.port))) {   // already running: the list again, as it stands
         if (session) { t.session = session; tr.save(dir, t); }
         bd.setPointer(dir, t.run, session);
         render.main(['checklist', '--cohdit', sp.cohditDir(dir), '--level', lvl]);
+        if (here) process.stdout.write(howToRun(here));
         hint('run', t.run);
         hint('next', 'results');
         return 0;
@@ -2577,6 +2642,21 @@ async function cmdTry(argv) {
       }
       if (session) t.session = session;
       const keep = () => tr.save(dir, fresh ? null : Object.assign(t, { pid: undefined }));   // a run that never began is forgotten; a resumed one keeps its answers
+      if (here) {                                                 // the person starts it themselves, the way its setup said
+        if (fresh) {
+          bd.emit(dir, t.run, [['RUN_START', bd.runStart(null, 'try')]]);
+          if (!bd.active(dir)) ml.setActiveRun({ run: t.run, started: t.started, skill: 'try', session, beat: t.started, open: {} }, dir);
+        }
+        bd.setPointer(dir, t.run, session);
+        t.local = true;
+        bd.emit(dir, t.run, [['TRY_START', { items: t.items, where: 'computer' }]]);
+        tr.save(dir, t);
+        render.main(['checklist', '--cohdit', sp.cohditDir(dir), '--level', lvl]);
+        process.stdout.write(howToRun(here));
+        hint('run', t.run);
+        hint('next', 'results');
+        return 0;
+      }
       if (!tr.ensurePackages(dir)) { keep(); return appStop(dir, lvl, 'installing the packages failed'); }
       const withLan = t.items.some((id) => (spec.items.find((i) => i.id === id) || {}).device);
       const app = await tr.launch(dir, withLan, (pid, port, boot) => { Object.assign(t, { pid, port, boot }); tr.save(dir, t); });   // known before the wait, so a cut-off call leaves no orphan
@@ -2733,6 +2813,22 @@ function cmdShare(argv) {
     let spec = sp.load(dir);
     const cfg = bd.readCfg(dir);
     const scope = (cfg.hosting || {}).scope || null;
+    if (lc.isLocal(cfg)) {                                       // nothing goes online: sharing it means keeping it on this computer
+      const here = cfg.local || {};
+      if (!lc.isSet(cfg)) { process.stdout.write('Nothing is built yet. Say "build it".\n'); hint('next', 'build'); return 1; }
+      if (!here.install) { process.stdout.write('This runs on your own computer, so there is nothing to put online.' + howToRun(here)); hint('hint', 'local'); return 0; }
+      const env = Object.assign({}, process.env, { PATH: tools.pathWithExtras() });
+      const r = spawnSync(here.install, { cwd: dir, shell: true, encoding: 'utf8', timeout: bd.LONG_MS, env });
+      if (r.status !== 0) {
+        process.stderr.write('hatch: ' + ((r.stdout || '') + (r.stderr || '')).trim().split('\n').slice(-12).join('\n') + '\n');
+        process.stdout.write('I couldn\'t put it on this computer. Say "show me the details" to see why.\n');
+        hint('hint', 'install_failed');
+        return 1;
+      }
+      process.stdout.write('It is on this computer now, and nothing went online.' + howToRun(here));
+      hint('hint', 'local');
+      return 0;
+    }
     if (sub === 'open') {
       if (spec.refused) { say(dir, [bd.stopBefore(dir, 'refused', {}, 'share').stop], lvl); hint('hint', 'refused'); return 5; }
       let cur = bd.active(dir);

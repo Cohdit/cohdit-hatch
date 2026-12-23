@@ -45,6 +45,7 @@ function push(spec, f, now) {
   if (!spec || !spec.name || spec.refused) return null;
   const v = spec.validate;
   if (!spec.agreed) {
+    if (f.shaped >= SHAPE_ROUNDS && !f.agreedAt && spec.mine) return { kind: 'shape', line: 'Sitting ' + f.shaped + ' on this idea and you have not used any of it. Say "that\'s it" and I start building.' };
     if (f.shaped >= SHAPE_ROUNDS && !f.agreedAt) return { kind: 'shape', line: 'Sitting ' + f.shaped + ' on this idea, and nobody outside has seen it. More shaping won\'t tell you if people want it; a page will. Say "that\'s it".' };
     return null;
   }
@@ -73,6 +74,12 @@ function push(spec, f, now) {
     return { kind: 'mock', line: 'Drawing ' + f.mockRound + ' of the mock-up. ' + (waiting ? n(waiting, 'person', 'people') + ' signed up and ' + (waiting === 1 ? 'is' : 'are') + ' waiting.' : 'No one outside has seen it.') + ' The rest can change in the real thing. Say "that\'s it".' };
   }
   const who = waiting ? 'the ' + waiting + ' who signed up' : 'one person who has the problem';
+  if (spec.local) {                                              // nothing to put online: the push is to use it
+    if (f.toTry >= TRY_AT) return { kind: 'try', line: n(f.toTry, 'thing') + ' built and you have not used one. Building more won\'t change that. Say "let me try it".' };
+    const waitedHere = f.agreedAt ? days(f.agreedAt, now) : 0;
+    if (!(f.tried + f.toTry) && waitedHere >= AGREED_DAYS) return { kind: 'build', line: 'Agreed ' + n(waitedHere, 'day') + ' ago, and nothing exists yet. Say "build it".' };
+    return null;
+  }
   if (!f.sharedAt && f.tried && (f.tried >= SHARE_AT || !(f.left + f.toTry))) {
     return { kind: 'share', line: n(f.tried, 'thing') + ' work' + (f.tried === 1 ? 's' : '') + ' and only you have used ' + (f.tried === 1 ? 'it' : 'them') + '. Say "share it", then send the link to ' + who + ' today.' };
   }
