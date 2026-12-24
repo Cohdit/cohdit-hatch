@@ -183,14 +183,18 @@ function gitSnap(f) {
     }
     if (st.isFile()) return 'f:' + file(f, st.mode);
     return st.isDirectory() ? 'd' : 'o';
-  } catch (e) { return undefined; }
+  } catch (e) {
+    // Only a path that is not there reads as absent. One that is there and cannot be read is never taken for absent,
+    // and never equals what was there before: it reads as changed, and is removed.
+    return e && (e.code === 'ENOENT' || e.code === 'ENOTDIR') ? undefined : 'x:' + Math.random();
+  }
 }
 
 /** Put one path back as gitSnap saw it. The path is removed first and a file is made new, closed to others until its
  *  own mode is set, so nothing is written through a link a run planted. */
 function gitPut(f, was) {
   fs.rmSync(f, { recursive: true, force: true });
-  if (was === undefined || was === 'o') return;
+  if (was === undefined || was === 'o' || was[0] === 'x') return;
   const write = (x, v, flag) => { const at = v.indexOf(':'); fs.writeFileSync(x, Buffer.from(v.slice(at + 1), 'base64'), { flag, mode: 0o600 }); fs.chmodSync(x, parseInt(v.slice(0, at), 8)); };
   if (was === 'd') fs.mkdirSync(f, { recursive: true });
   else if (was[0] === 'l') {
@@ -212,7 +216,7 @@ function gitFiles(dir, dirs) {
       const v = out[path.join(g, sub)];                            // a folder, or a link the person set up to one: what is in it is what git runs
       if (v !== 'd' && !(v && v[0] === 'l' && JSON.parse(v.slice(2))[1] === 'd')) continue;
       let names = [];
-      try { names = fs.readdirSync(path.join(g, sub)); } catch (e) { /* none */ }
+      try { names = fs.readdirSync(path.join(g, sub)); } catch (e) { out[path.join(g, sub)] = 'x:' + Math.random(); }   // a folder that cannot be listed reads as changed
       for (const n of names) take(path.join(g, sub, n));
     }
   }
