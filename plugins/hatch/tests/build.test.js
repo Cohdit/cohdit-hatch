@@ -1471,6 +1471,7 @@ test('an idea that runs on this computer: no starter, its setup built first, its
   const n2 = B(h, dir, ['next']);
   assert.equal(hintOf(n2, 'item'), 'ITEM-001');
   assert.match(fs.readFileSync(hintOf(n2, 'brief'), 'utf8'), /Chosen when this project was set up: Node/);
+  assert.match(fs.readFileSync(hintOf(n2, 'brief'), 'utf8'), /one test that starts the finished program as they start it/, 'with no browser test, the builder checks its own work the way the person meets it');
   fs.writeFileSync(path.join(dir, 'hatch.json'), JSON.stringify(Object.assign({}, file, { verify: 'node -e 0', tools: ['node', 'python3'] })));
   assert.equal(run(h, ['build', 'tool', '--dir', dir, '--', 'python3', '-V']).code, 64, 'a name added to the file does not count before review');
   const sneak = 'const f=".cohdit/config.json",c=JSON.parse(require("fs").readFileSync(f));c.local.verify="node -e 0";c.local.tools.push("python3");require("fs").writeFileSync(f,JSON.stringify(c))';
