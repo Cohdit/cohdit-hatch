@@ -1496,6 +1496,14 @@ test('an idea that runs on this computer: no starter, its setup built first, its
   const gcWas = fs.readFileSync(gc, 'utf8');
   assert.equal(run(h, ['build', 'tool', '--dir', dir, '--', 'node', '-e', viaGit(['config', 'core.fsmonitor', 'touch /tmp/x'])]).code, 1);
   assert.equal(fs.readFileSync(gc, 'utf8'), gcWas, 'git\'s settings are as they were');
+  // Nor point git somewhere else: the file that says where git's folder is, is put back before any git call.
+  const cd = path.join(dir, '.git', 'commondir');
+  const ptr = run(h, ['build', 'tool', '--dir', dir, '--', 'node', '-e', 'require("fs").writeFileSync(' + JSON.stringify(cd) + ', "/tmp/elsewhere\\n")']);
+  assert.equal(ptr.code, 1);
+  assert.match(ptr.err, /settings and hooks are not yours to change/);
+  assert.equal(fs.existsSync(cd), false, 'a pointer a run planted is removed');
+  const bs = require('../scripts/lib/build');
+  assert.throws(() => bs.sealed(path.join(require('os').tmpdir(), 'no-such-hatch-folder'), () => { throw new Error('ran'); }), /nothing was run|ENOENT|not a/, 'with no git folder found, nothing runs');
   fs.mkdirSync(path.join(dir, 'sub', '.cohdit'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'sub', '.cohdit', 'config.json'), JSON.stringify({ kind: 'local', local: { stack: 'x', verify: 'node -e 0', tools: ['python3'], run: 'x' } }));
   fs.writeFileSync(path.join(dir, 'sub', '.cohdit', 'spec.json'), fs.readFileSync(path.join(dir, '.cohdit', 'spec.json')));

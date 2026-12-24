@@ -11,6 +11,7 @@
   be made impossible, and how many messages led to rework.
 - Safer tools for your own computer: a program the builder runs can no longer move any branch or change git's own
   settings and hooks, and "share it" installs from a clean copy of the reviewed work, never from stray files.
+- What lands is exactly what was reviewed: work that changed after the reviewers read it is set aside.
 
 ## 0.0.64 — safer tools for your own computer (2026-12-23)
 

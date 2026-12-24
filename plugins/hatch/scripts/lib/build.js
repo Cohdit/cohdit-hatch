@@ -170,10 +170,10 @@ function gitDirs(dir) {
 }
 
 /** Every file git reads its settings and hooks from, as {path: bytes}: `config`, `config.worktree`, `hooks/`, `info/`. */
-function gitFiles(dir) {
+function gitFiles(dir, dirs) {
   const out = {};
   const take = (f) => { try { if (fs.statSync(f).isFile()) out[f] = fs.readFileSync(f).toString('base64'); } catch (e) { /* not there */ } };
-  for (const g of gitDirs(dir)) {
+  for (const g of dirs || gitDirs(dir)) {
     take(path.join(g, 'config')); take(path.join(g, 'config.worktree'));
     for (const sub of ['hooks', 'info']) {
       let names = [];
@@ -199,10 +199,34 @@ function gitRefs(dir) {
  *  `expected(name, was, is)` says the move is another lane's own work (laneMoves). Returns {result, tampered: [files], moved: [refs]}; a caller fails the run when either is
  *  not empty. */
 function sealed(dir, fn, expected) {
-  const files = gitFiles(dir), was = gitRefs(dir);
+  // Git's folders are found once, before the program runs: afterwards git itself may be what it changed, and a
+  // folder that cannot be found then would hide a planted hook. With none found, nothing runs.
+  const dirs = gitDirs(dir);
+  if (!dirs.length) throw new Invalid('git\'s own folder could not be found here, so nothing was run');
+  const files = gitFiles(dir, dirs), was = gitRefs(dir);
+  // The files that say where git's folder is: one swapped for another would point every later git call somewhere else.
+  const pointers = [path.join(dir, '.git')].concat(...dirs.map((g) => [path.join(g, 'commondir'), path.join(g, 'gitdir')]));
+  const readPtr = (f) => { try { const st = fs.lstatSync(f); return st.isFile() ? fs.readFileSync(f).toString('base64') : st.isDirectory() ? 'dir' : 'other'; } catch (e) { return undefined; } };
+  const ptrWas = pointers.map(readPtr);
   const out = { tampered: [], moved: [] };
   try { out.result = fn(); } finally {
-    const now = gitFiles(dir);
+    pointers.forEach((f, n) => {                                   // before any git call below
+      if (readPtr(f) === ptrWas[n]) return;
+      out.tampered.push(f);
+      if (ptrWas[n] === 'dir' || ptrWas[n] === 'other') return;    // a folder replaced cannot be put back from here: the run fails, and says which
+      try { fs.rmSync(f, { recursive: true, force: true }); if (ptrWas[n] !== undefined) fs.writeFileSync(f, Buffer.from(ptrWas[n], 'base64')); } catch (e) { /* the run fails either way */ }
+    });
+    const dirsNow = gitDirs(dir);
+    if (dirsNow.length !== dirs.length || dirsNow.some((g, n) => g !== dirs[n])) out.tampered.push(path.join(dir, '.git'));
+    // Settings first, so the git calls below run with the settings from before; then hooks and the rest.
+    for (const g of dirs) for (const n of ['config', 'config.worktree']) {
+      const f = path.join(g, n);
+      let cur; try { cur = fs.readFileSync(f).toString('base64'); } catch (e) { cur = undefined; }
+      if (cur === files[f]) continue;
+      out.tampered.push(f);
+      try { if (files[f] === undefined) fs.rmSync(f, { force: true }); else fs.writeFileSync(f, Buffer.from(files[f], 'base64')); } catch (e) { /* the run fails either way */ }
+    }
+    const now = gitFiles(dir, dirs);
     for (const f of new Set(Object.keys(files).concat(Object.keys(now)))) {
       if (files[f] === now[f]) continue;
       out.tampered.push(f);

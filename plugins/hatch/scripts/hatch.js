@@ -1225,6 +1225,14 @@ function gate(dir, cur, spec, item, lvl, lead) {
   const o = cur.open[item];
   const cfg = bd.readCfg(dir);
   bd.resetTree(dir);                                             // only what passed the gate's commit counts
+  // What lands is what was checked and read. A branch moved since (by another lane's program, by hand) is not it:
+  // every commit on it must be one `build commit` made, and when reviewers read it, it must still be where they read it.
+  const tip = bd.fullSha(dir, o.branch);
+  if (o.reviewed_at && tip !== o.reviewed_at) return blocked(dir, cur, item, lvl, 'other', 'this thing\'s work changed after it was reviewed, so what would land is not what was read', lead);
+  if (Array.isArray(o.commits)) {
+    const made = (bd.git(['rev-list', (o.start || o.base) + '..' + o.branch], dir, false) || '').split('\n').filter(Boolean);
+    if (made.some((sha) => !o.commits.includes(sha))) return blocked(dir, cur, item, lvl, 'other', 'a commit on this thing was not made through the gate, so the checks never ran on it', lead);
+  }
   if (o.e2e && o.e2e.spec) {                                     // the thing's browser test joins the project now, by the script's hand
     if (bd.currentBranch(dir) !== o.branch) bd.git(['checkout', '-q', o.branch], dir);
     const placed = e2.place(dir, item);
@@ -2471,6 +2479,7 @@ function cmdBuild(argv) {
         fs.writeFileSync(bd.diffPath(dir, item), diff + heldTestText(dir, item, o) + mk.reviewSection(dir, item) + lookText(dir, cfg, item, o, lenses) + roundText(o, cfg));
         for (const a of lenses) lead.push(['DISPATCH', { agent: a, model: dispModel(dir, a) }, item]);
         o.phase = 'review';
+        o.reviewed_at = bd.fullSha(dir, o.branch);              // exactly what the reviewers read: the gate lands this and nothing else
         o.review = { expected: lenses, got: {} };
         o.reviewed = true;
         bd.saveActive(dir, cur);

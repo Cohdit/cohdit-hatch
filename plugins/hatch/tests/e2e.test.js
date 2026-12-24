@@ -319,6 +319,27 @@ test('a commit made past the gate sets the thing aside: the checks never ran on 
   assert.match(require('../scripts/lib/ledger').readBlob(path.join(dir, '.cohdit'), why.f.blob, dir), /not made through the gate/);
 });
 
+test('what lands is what was reviewed: a branch moved after the reviewers read it is set aside', () => {
+  const h = home();
+  const dir = idea(h, 'Moved');
+  B(h, dir, ['open']);
+  B(h, dir, ['next']);
+  put(dir, 'e2e/item-001.spec.ts', SPEC('app/grid.txt'));
+  B(h, dir, ['tested', 'ITEM-001', '--return', WRITTEN]);
+  put(dir, 'app/grid.txt', 'A\n');
+  assert.equal(B(h, dir, ['commit', '-m', 'Letter grid']).code, 0);
+  let r = B(h, dir, ['built', 'ITEM-001', '--return', DONE]);
+  assert.equal(hintOf(r, 'next'), 'review', r.err + r.out);
+  put(dir, 'app/unread.tsx', 'export const unread = 1;\n');     // onto the thing's branch, after the reviewers were sent what they read
+  H.git(['add', '-A'], dir);
+  H.git(['commit', '-q', '-m', 'after the review'], dir);
+  for (const a of hintOf(r, 'agents').split(',')) r = B(h, dir, ['checked', 'ITEM-001', '--agent', a, '--return', PASS]);
+  assert.match(r.out, /^Set aside "Letter grid"\.$/m, r.err + r.out);
+  const why = records(dir).filter((x) => x.c === 'BLOCKED').pop();
+  assert.match(require('../scripts/lib/ledger').readBlob(path.join(dir, '.cohdit'), why.f.blob, dir), /changed after it was reviewed/);
+  assert.doesNotMatch(H.git(['ls-tree', '-r', '--name-only', 'main'], dir), /unread/, 'nothing unread reached main');
+});
+
 test('the permission hook refuses, in any mode, an edit of Hatch\'s own settings and any look at a held test', () => {
   const hatch = require('../scripts/hatch');
   const projects = ['/Users/p/Hatch/abc-friends'];
