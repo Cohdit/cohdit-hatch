@@ -169,13 +169,35 @@ function gitDirs(dir) {
   return [...new Set([own, common].filter(Boolean))];
 }
 
-/** Every file git reads its settings and hooks from, as {path: bytes}: `config`, `config.worktree`, `hooks/`, `info/`. */
+/** One path as git would meet it, never followed through a link: a file's bytes, a link's target, or a folder. */
+function gitSnap(f) {
+  try {
+    const st = fs.lstatSync(f);
+    if (st.isSymbolicLink()) return 'l:' + fs.readlinkSync(f);
+    if (st.isFile()) return 'f:' + fs.readFileSync(f).toString('base64');
+    return st.isDirectory() ? 'd' : 'o';
+  } catch (e) { return undefined; }
+}
+
+/** Put one path back as gitSnap saw it. The path is removed first and a file is made new, so nothing is written through a link. */
+function gitPut(f, was) {
+  fs.rmSync(f, { recursive: true, force: true });
+  if (was === undefined || was === 'o') return;
+  if (was === 'd') fs.mkdirSync(f, { recursive: true });
+  else if (was[0] === 'l') fs.symlinkSync(was.slice(2), f);
+  else fs.writeFileSync(f, Buffer.from(was.slice(2), 'base64'), { flag: 'wx' });
+}
+
+/** Everything git reads its settings and hooks from, as {path: gitSnap}: `config`, `config.worktree`, and `hooks/` and
+ *  `info/` with what is in them. A file swapped for a link, or a folder for a link to another, reads as changed. */
 function gitFiles(dir, dirs) {
   const out = {};
-  const take = (f) => { try { if (fs.statSync(f).isFile()) out[f] = fs.readFileSync(f).toString('base64'); } catch (e) { /* not there */ } };
+  const take = (f) => { const v = gitSnap(f); if (v !== undefined) out[f] = v; };
   for (const g of dirs || gitDirs(dir)) {
     take(path.join(g, 'config')); take(path.join(g, 'config.worktree'));
     for (const sub of ['hooks', 'info']) {
+      take(path.join(g, sub));
+      if (out[path.join(g, sub)] !== 'd') continue;               // a link is not looked through: its target is not git's folder
       let names = [];
       try { names = fs.readdirSync(path.join(g, sub)); } catch (e) { /* none */ }
       for (const n of names) take(path.join(g, sub, n));
@@ -221,16 +243,18 @@ function sealed(dir, fn, expected) {
     // Settings first, so the git calls below run with the settings from before; then hooks and the rest.
     for (const g of dirs) for (const n of ['config', 'config.worktree']) {
       const f = path.join(g, n);
-      let cur; try { cur = fs.readFileSync(f).toString('base64'); } catch (e) { cur = undefined; }
-      if (cur === files[f]) continue;
+      if (gitSnap(f) === files[f]) continue;
       out.tampered.push(f);
-      try { if (files[f] === undefined) fs.rmSync(f, { force: true }); else fs.writeFileSync(f, Buffer.from(files[f], 'base64')); } catch (e) { /* the run fails either way */ }
+      try { gitPut(f, files[f]); } catch (e) { /* the run fails either way */ }
     }
-    const now = gitFiles(dir, dirs);
-    for (const f of new Set(Object.keys(files).concat(Object.keys(now)))) {
-      if (files[f] === now[f]) continue;
-      out.tampered.push(f);
-      try { if (files[f] === undefined) fs.rmSync(f, { force: true }); else fs.writeFileSync(f, Buffer.from(files[f], 'base64')); } catch (e) { /* said below: the run fails either way */ }
+    // Folders before what is in them (shortest path first); a second look catches what a restored folder then lacks.
+    for (let pass = 0; pass < 2; pass++) {
+      const now = gitFiles(dir, dirs);
+      for (const f of [...new Set(Object.keys(files).concat(Object.keys(now)))].sort((x, y) => x.length - y.length)) {
+        if (files[f] === now[f]) continue;
+        if (!out.tampered.includes(f)) out.tampered.push(f);
+        try { gitPut(f, files[f]); } catch (e) { /* said below: the run fails either way */ }
+      }
     }
     const is = gitRefs(dir);
     for (const name of new Set(Object.keys(was.refs).concat(Object.keys(is.refs)))) {

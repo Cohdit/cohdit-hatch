@@ -1502,6 +1502,12 @@ test('an idea that runs on this computer: no starter, its setup built first, its
   assert.equal(ptr.code, 1);
   assert.match(ptr.err, /settings and hooks are not yours to change/);
   assert.equal(fs.existsSync(cd), false, 'a pointer a run planted is removed');
+  // Nor swap git's settings for a link to a file of its own: the link is removed and the settings written new.
+  const lure = path.join(h.dir, 'lure-config');
+  const link = run(h, ['build', 'tool', '--dir', dir, '--', 'node', '-e', 'const fs=require("fs");fs.copyFileSync(' + JSON.stringify(gc) + ',' + JSON.stringify(lure) + ');fs.rmSync(' + JSON.stringify(gc) + ');fs.symlinkSync(' + JSON.stringify(lure) + ',' + JSON.stringify(gc) + ')']);
+  assert.equal(link.code, 1);
+  assert.equal(fs.lstatSync(gc).isSymbolicLink(), false, 'a link in place of git\'s settings is removed');
+  assert.equal(fs.readFileSync(gc, 'utf8'), gcWas);
   const bs = require('../scripts/lib/build');
   assert.throws(() => bs.sealed(path.join(require('os').tmpdir(), 'no-such-hatch-folder'), () => { throw new Error('ran'); }), /nothing was run|ENOENT|not a/, 'with no git folder found, nothing runs');
   fs.mkdirSync(path.join(dir, 'sub', '.cohdit'), { recursive: true });

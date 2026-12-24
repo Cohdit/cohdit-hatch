@@ -1224,6 +1224,7 @@ function setupThing(dir, spec, cfg) {
 function gate(dir, cur, spec, item, lvl, lead) {
   const o = cur.open[item];
   const cfg = bd.readCfg(dir);
+  bd.git(['reset', '-q'], dir, false);                           // nothing staged by a program rides along with the gate's own commit
   bd.resetTree(dir);                                             // only what passed the gate's commit counts
   // What lands is what was checked and read. A branch moved since (by another lane's program, by hand) is not it:
   // every commit on it must be one `build commit` made, and when reviewers read it, it must still be where they read it.
@@ -1238,9 +1239,13 @@ function gate(dir, cur, spec, item, lvl, lead) {
     const placed = e2.place(dir, item);
     if (placed.length) {
       bd.git(['add', '--'].concat(placed), dir);
-      bd.git(['commit', '-q', '-m', 'Hatch: the browser check for ' + item], dir);
+      bd.git(['commit', '-q', '-m', 'Hatch: the browser check for ' + item, '--'].concat(placed), dir);
+      const extra = (bd.git(['diff', '--name-only', tip + '..' + o.branch], dir, false) || '').split('\n').filter(Boolean).filter((f) => !placed.includes(f));
+      if (extra.length) return blocked(dir, cur, item, lvl, 'other', 'something other than the browser check was added after the review, so what would land is not what was read', lead);
     }
   }
+  // From here the work is one exact commit: what lands is that commit, never wherever the branch's name points later.
+  let pinned = bd.fullSha(dir, o.branch);
   let landed = false, landedSha = null;
   for (let attempt = 0; attempt < 3 && !landed; attempt++) {
     const base = bd.baseSha(dir);
@@ -1256,15 +1261,18 @@ function gate(dir, cur, spec, item, lvl, lead) {
       }
       o.base = base;
       bd.saveActive(dir, cur);
+      pinned = bd.fullSha(dir, o.branch);                          // Hatch's own replay of the reviewed work onto the others'
       if (verifyNow(dir, cur, cfg, lvl, true) !== 0) {
         if (!o.clashed) return clash(dir, cur, spec, cfg, item, lvl, lead, 'checks');
         return blocked(dir, cur, item, lvl, 'other', "the checks failed after combining with others' work", lead);
       }
+      // The checks are the builder's own programs: one that moved the branch while it ran does not choose what lands.
+      if (bd.fullSha(dir, o.branch) !== pinned) return blocked(dir, cur, item, lvl, 'other', 'this thing\'s work changed while its checks ran, so what would land is not what was read', lead);
     }
-    const sha = bd.fullSha(dir, o.branch);
+    const sha = pinned;
     if (!bd.hasRemote(dir)) {
       bd.toMain(dir);
-      if (bd.git(['merge', '-q', '--ff-only', o.branch], dir, false) === null) return blocked(dir, cur, item, lvl, 'other', 'the finished work could not be merged onto main', lead);
+      if (bd.git(['merge', '-q', '--ff-only', sha], dir, false) === null) return blocked(dir, cur, item, lvl, 'other', 'the finished work could not be merged onto main', lead);
       landed = true; landedSha = sha;
     } else {
       const pushed = bd.pushMain(dir, sha, base);
@@ -1274,10 +1282,10 @@ function gate(dir, cur, spec, item, lvl, lead) {
     }
   }
   if (!landed) return blocked(dir, cur, item, lvl, 'other', 'the shared copy kept changing while this was finishing; it will be tried again', lead);
-  const files = (bd.git(['diff', '--name-only', o.base + '..' + o.branch], dir, false) || '').split('\n').filter(Boolean);
+  const files = (bd.git(['diff', '--name-only', o.base + '..' + landedSha], dir, false) || '').split('\n').filter(Boolean);
   const touches = [...new Set(files.map((f) => (f.includes('/') ? f.split('/')[0] + '/' : f)))].sort();
-  const pf = bd.proof(dir, o.base, o.branch, files);           // what proves this thing: its own new tests, and the coverage of what it touched
-  const done = { head: bd.headSha(dir, o.branch), touches: touches.join(',') || 'none', tests: pf.tests };
+  const pf = bd.proof(dir, o.base, landedSha, files);           // what proves this thing: its own new tests, and the coverage of what it touched
+  const done = { head: bd.headSha(dir, landedSha), touches: touches.join(',') || 'none', tests: pf.tests };
   if (pf.cov !== null) done.cov = pf.cov;
   if (o.cases) {                                                 // which kinds of case its tests cover; rev 1 = the reviewer checked it
     if (o.cases.tested.length) done.cases = o.cases.tested.join(',');
@@ -1291,7 +1299,7 @@ function gate(dir, cur, spec, item, lvl, lead) {
   const recs = (lead || []).concat([['GATE', { result: 'pass' }, item], ['DONE', done, item]]);
   const written = bd.emit(dir, cur.run, recs);
   ct.safe(dir, () => {                                           // the denominators, and how each problem on this thing ended
-    ct.itemSum(dir, cur.run, item, 'done', ct.sizeOf(bd.git(['diff', '--shortstat', o.base + '..' + o.branch], dir, false)), Object.keys(bd.loadLenses()), o.rounds);
+    ct.itemSum(dir, cur.run, item, 'done', ct.sizeOf(bd.git(['diff', '--shortstat', o.base + '..' + landedSha], dir, false)), Object.keys(bd.loadLenses()), o.rounds);
     ct.closed(dir, cur.run, item, true, o.rounds);
   });
   if (lc.isLocal(cfg) && o.reviewed) keepSetup(dir, !!(spec.items.find((i) => i.id === item) || {}).setup, landedSha);   // only what a reviewer read is kept
