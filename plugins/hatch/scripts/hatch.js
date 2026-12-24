@@ -1234,18 +1234,21 @@ function gate(dir, cur, spec, item, lvl, lead) {
     const made = (bd.git(['rev-list', (o.start || o.base) + '..' + o.branch], dir, false) || '').split('\n').filter(Boolean);
     if (made.some((sha) => !o.commits.includes(sha))) return blocked(dir, cur, item, lvl, 'other', 'a commit on this thing was not made through the gate, so the checks never ran on it', lead);
   }
+  let made = tip;
   if (o.e2e && o.e2e.spec) {                                     // the thing's browser test joins the project now, by the script's hand
     if (bd.currentBranch(dir) !== o.branch) bd.git(['checkout', '-q', o.branch], dir);
     const placed = e2.place(dir, item);
     if (placed.length) {
       bd.git(['add', '--'].concat(placed), dir);
       bd.git(['commit', '-q', '-m', 'Hatch: the browser check for ' + item, '--'].concat(placed), dir);
-      const extra = (bd.git(['diff', '--name-only', tip + '..' + o.branch], dir, false) || '').split('\n').filter(Boolean).filter((f) => !placed.includes(f));
-      if (extra.length) return blocked(dir, cur, item, lvl, 'other', 'something other than the browser check was added after the review, so what would land is not what was read', lead);
+      made = bd.fullSha(dir, 'HEAD');                              // the commit just made here, not wherever the branch's name points
+      const extra = (bd.git(['diff', '--name-only', tip + '..' + made], dir, false) || '').split('\n').filter(Boolean).filter((f) => !placed.includes(f));
+      if (extra.length || bd.git(['rev-parse', made + '^'], dir, false) !== tip) return blocked(dir, cur, item, lvl, 'other', 'something other than the browser check was added after the review, so what would land is not what was read', lead);
     }
   }
   // From here the work is one exact commit: what lands is that commit, never wherever the branch's name points later.
-  let pinned = bd.fullSha(dir, o.branch);
+  let pinned = made;
+  if (bd.fullSha(dir, o.branch) !== pinned) return blocked(dir, cur, item, lvl, 'other', 'this thing\'s work changed as it was landing, so what would land is not what was read', lead);
   let landed = false, landedSha = null;
   for (let attempt = 0; attempt < 3 && !landed; attempt++) {
     const base = bd.baseSha(dir);
@@ -1255,6 +1258,7 @@ function gate(dir, cur, spec, item, lvl, lead) {
       return blocked(dir, cur, item, lvl, 'other', 'the main line changed while this was being built, and not by a finished thing: someone or something committed to it directly. Nothing was built on that change', lead);
     }
     if (base && base !== o.base) {
+      if (bd.fullSha(dir, o.branch) !== pinned) return blocked(dir, cur, item, lvl, 'other', 'this thing\'s work changed as it was landing, so what would land is not what was read', lead);
       if (!bd.rebaseOnto(dir, base, o.branch)) {
         if (!o.clashed) return clash(dir, cur, spec, cfg, item, lvl, lead, 'conflict');
         return blocked(dir, cur, item, lvl, 'dependency', "someone else's change conflicts with this one; it can be built again later", lead);

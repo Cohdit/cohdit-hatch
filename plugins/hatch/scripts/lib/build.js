@@ -169,23 +169,35 @@ function gitDirs(dir) {
   return [...new Set([own, common].filter(Boolean))];
 }
 
-/** One path as git would meet it, never followed through a link: a file's bytes, a link's target, or a folder. */
+/** One path as git would meet it: a file's bytes and mode, a folder, or a link with where it points and, when it
+ *  points at a file, that file's bytes and mode too (a link someone set up themselves is theirs; what it leads to is
+ *  still what git would run). */
 function gitSnap(f) {
   try {
     const st = fs.lstatSync(f);
-    if (st.isSymbolicLink()) return 'l:' + fs.readlinkSync(f);
-    if (st.isFile()) return 'f:' + fs.readFileSync(f).toString('base64');
+    const file = (x, m) => (m & 0o7777).toString(8) + ':' + fs.readFileSync(x).toString('base64');
+    if (st.isSymbolicLink()) {
+      let at = null;
+      try { const t = fs.statSync(f); at = t.isFile() ? file(f, t.mode) : t.isDirectory() ? 'd' : 'o'; } catch (e) { /* points nowhere */ }
+      return 'l:' + JSON.stringify([fs.readlinkSync(f), at]);
+    }
+    if (st.isFile()) return 'f:' + file(f, st.mode);
     return st.isDirectory() ? 'd' : 'o';
   } catch (e) { return undefined; }
 }
 
-/** Put one path back as gitSnap saw it. The path is removed first and a file is made new, so nothing is written through a link. */
+/** Put one path back as gitSnap saw it. The path is removed first and a file is made new, closed to others until its
+ *  own mode is set, so nothing is written through a link a run planted. */
 function gitPut(f, was) {
   fs.rmSync(f, { recursive: true, force: true });
   if (was === undefined || was === 'o') return;
+  const write = (x, v, flag) => { const at = v.indexOf(':'); fs.writeFileSync(x, Buffer.from(v.slice(at + 1), 'base64'), { flag, mode: 0o600 }); fs.chmodSync(x, parseInt(v.slice(0, at), 8)); };
   if (was === 'd') fs.mkdirSync(f, { recursive: true });
-  else if (was[0] === 'l') fs.symlinkSync(was.slice(2), f);
-  else fs.writeFileSync(f, Buffer.from(was.slice(2), 'base64'), { flag: 'wx' });
+  else if (was[0] === 'l') {
+    const [to, at] = JSON.parse(was.slice(2));
+    fs.symlinkSync(to, f);                                         // the person's own link, as it was
+    if (at && at !== 'd' && at !== 'o') write(f, at, 'w');         // and what it led to
+  } else write(f, was.slice(2), 'wx');
 }
 
 /** Everything git reads its settings and hooks from, as {path: gitSnap}: `config`, `config.worktree`, and `hooks/` and
@@ -197,7 +209,8 @@ function gitFiles(dir, dirs) {
     take(path.join(g, 'config')); take(path.join(g, 'config.worktree'));
     for (const sub of ['hooks', 'info']) {
       take(path.join(g, sub));
-      if (out[path.join(g, sub)] !== 'd') continue;               // a link is not looked through: its target is not git's folder
+      const v = out[path.join(g, sub)];                            // a folder, or a link the person set up to one: what is in it is what git runs
+      if (v !== 'd' && !(v && v[0] === 'l' && JSON.parse(v.slice(2))[1] === 'd')) continue;
       let names = [];
       try { names = fs.readdirSync(path.join(g, sub)); } catch (e) { /* none */ }
       for (const n of names) take(path.join(g, sub, n));
