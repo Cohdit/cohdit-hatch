@@ -193,8 +193,10 @@ function gitSnap(f) {
 /** Put one path back as gitSnap saw it. The path is removed first and a file is made new, closed to others until its
  *  own mode is set, so nothing is written through a link a run planted. */
 function gitPut(f, was) {
+  if (was !== undefined && was[0] === 'x') return;               // never read, so never ours to remove (sealed refuses to start on one)
+  try { const st = fs.lstatSync(f); if (st.isDirectory()) fs.chmodSync(f, 0o700); } catch (e) { /* not there */ }   // a folder closed against us is opened before it is cleared
   fs.rmSync(f, { recursive: true, force: true });
-  if (was === undefined || was === 'o' || was[0] === 'x') return;
+  if (was === undefined || was === 'o') return;
   const write = (x, v, flag) => { const at = v.indexOf(':'); fs.writeFileSync(x, Buffer.from(v.slice(at + 1), 'base64'), { flag, mode: 0o600 }); fs.chmodSync(x, parseInt(v.slice(0, at), 8)); };
   if (was === 'd') fs.mkdirSync(f, { recursive: true });
   else if (was[0] === 'l') {
@@ -243,6 +245,9 @@ function sealed(dir, fn, expected) {
   const dirs = gitDirs(dir);
   if (!dirs.length) throw new Invalid('git\'s own folder could not be found here, so nothing was run');
   const files = gitFiles(dir, dirs), was = gitRefs(dir);
+  // A settings file or hook that cannot be read now could not be put back later: nothing runs until it can be.
+  const unread = Object.keys(files).filter((f) => files[f][0] === 'x');
+  if (unread.length) throw new Invalid('git\'s own ' + path.basename(unread[0]) + ' could not be read here, so nothing was run');
   // The files that say where git's folder is: one swapped for another would point every later git call somewhere else.
   const pointers = [path.join(dir, '.git')].concat(...dirs.map((g) => [path.join(g, 'commondir'), path.join(g, 'gitdir')]));
   const readPtr = (f) => { try { const st = fs.lstatSync(f); return st.isFile() ? fs.readFileSync(f).toString('base64') : st.isDirectory() ? 'dir' : 'other'; } catch (e) { return undefined; } };
@@ -1102,6 +1107,14 @@ function localSection(dir, it, cfg, stack) {
   return out;
 }
 
+/** Who might misuse the idea and what must never happen (spec.threats), for whoever builds or reviews a thing. */
+function threatSection(spec) {
+  const ts = (spec && spec.threats) || [];
+  if (!ts.length) return [];
+  return ['', '## Who might misuse it, and what must never happen', 'Written before anything was built. Each line holds for every thing: build so it cannot happen, and say in your return which line a choice of yours was made for.']
+    .concat(ts.map((t, i) => (i + 1) + '. ' + t.who + ': ' + t.never));
+}
+
 function hatchCmd() { return 'node "' + path.join(ml.SCRIPTS, 'hatch.js') + '"'; }
 
 function brief(dir, spec, item, cfg, notes, status, advice, check) {
@@ -1129,6 +1142,7 @@ function brief(dir, spec, item, cfg, notes, status, advice, check) {
     out.push('', '## Rules attached to this idea');
     for (const r of spec.rails) if (rails[r]) out.push('- ' + r + ': ' + rails[r].build);
   }
+  out.push(...threatSection(spec));
   const built = baselineFor(spec);
   if (built.length) {
     out.push('', '## Built in from the start', 'Your reviewers check these, by these ids. Build each in the first time: it is cheaper than a review round.');
@@ -1261,6 +1275,7 @@ function scanBrief(dir, spec, cfg) {
   const rails = cz.loadRails().rule || {};
   for (const r of spec.rails || []) if (rails[r]) out.push('- ' + r + ': ' + rails[r].build);
   if (!(spec.rails || []).length) out.push('(none)');
+  out.push(...threatSection(spec));
   out.push('', '## Return', 'Exactly one fenced JSON block in the checker\'s shape: `{"verdict":"pass|fail","must_fix":[{"n":0,"ref":"path:line","text":"…"}],"nits":0}`.',
     'Each must_fix becomes one bug in the queue, in the words you write: say where, what is wrong, and what fixed looks like, in one sentence a builder can act on. Name only what you would refuse to ship; everything else is a nit.');
   return out.join('\n') + '\n';
@@ -1584,6 +1599,6 @@ module.exports = {
   git, gitNet, hasRemote, headSha, fullSha, currentBranch, isPrimary, mainBranch, resetTree, dirtyPaths, fetch, remoteMain, toMain, rebaseOnto, fastForward, baseSha, startBase, keepWork, pushMain, refusal, commitLedger, landMain, land, agentModel,
   active, saveActive, isLive, setPointer, clearPointer, newRunId, runStart, stopBefore, abandon,
   linkSettings, allRecords, itemStatus, lastFailNote, TRIED_AGAIN, branchFor, remoteClaims, candidates, waiting, startItem, claim, releaseClaim, writeNote, writeMeasured, markWords, readNote,
-  scaffold, ensureRepo, fetchIdea, workDir, sideCopy, laneCount, installDeps, openLanes, laneGroup, homeDir, lanesMax, memGb, availableGb, GB_PER_LANE, findSideCopy, removeSideCopy, sweepSideCopies, brief, testerBrief, testerPath, baselineFor, expertSections, itemAbout, scanBrief, briefPath, diffPath, consultPath, scanPath, rolePath, writeRole, writeConsult, hatchCmd, refusalClause,
+  scaffold, ensureRepo, fetchIdea, workDir, sideCopy, laneCount, installDeps, openLanes, laneGroup, homeDir, lanesMax, memGb, availableGb, GB_PER_LANE, findSideCopy, removeSideCopy, sweepSideCopies, brief, threatSection, testerBrief, testerPath, baselineFor, expertSections, itemAbout, scanBrief, briefPath, diffPath, consultPath, scanPath, rolePath, writeRole, writeConsult, hatchCmd, refusalClause,
   parseReturn, makerReturn, checkerReturn, advisorReturn, risk, loadLenses, lensesFor, dependencies, coverage, ROLES,
 };

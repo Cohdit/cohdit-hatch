@@ -1193,18 +1193,22 @@ function personLines(c, p) {
   if (!p) return [];
   const mins = Math.round(p.minutes), each = p.minutes_per_done === null ? null : Math.round(p.minutes_per_done);
   const waited = p.waited_h >= 1 ? Math.round(p.waited_h) + ' hours' : Math.round(p.waited_h * 60) + ' minutes';
+  // Hatch's own time beside the person's: the more of the whole it is, the less they had to sit with it.
+  const span = (m) => m >= 90 ? plural(Math.round(m / 60), 'hour') : plural(Math.round(m), 'minute');
+  const own = p.worked_min >= 1 ? p.worked_min : 0;
   if (c.level === 'plain') {
     return ['Your time: about ' + plural(mins, 'minute') + (each !== null ? ', ' + each + ' a finished thing' : '') + '. '
-      + p.nudges + ' of your ' + plural(p.messages, 'message') + ' only kept it going.'];
+      + p.nudges + ' of your ' + plural(p.messages, 'message') + ' only kept it going.']
+      .concat(own ? ['Hatch worked about ' + span(own) + ' on its own.'] : []);
   }
   if (c.level === 'product') {
     return ['Your time: ' + mins + ' min' + (each !== null ? ', ' + each + ' per item' : '') + '; ' + p.nudges + ' of ' + plural(p.messages, 'message')
-      + ' were nudges; waited on you ' + waited + '.'];
+      + ' were nudges; waited on you ' + waited + '.' + (own ? ' Hatch worked ' + span(own) + ' unattended (' + pct(p.own_share) + ' of the time spent).' : '')];
   }
   const by = Object.keys(p.by_run).map((k) => k + ' ' + p.by_run[k]).join(' · ');
   return ['9 your time              ' + p.minutes + ' min' + (p.minutes_per_done !== null ? ' · ' + p.minutes_per_done + ' per done item' : '')
     + ' · ' + plural(p.messages, 'message') + ' · nudges ' + p.nudges + ' (' + pct(p.nudge_share) + '; target 0)'
-    + ' · waited on you ' + p.waited_h + 'h' + (p.waited_median_h !== null ? ' (median ' + p.waited_median_h + 'h)' : '') + (by ? '  (' + by + ')' : '')];
+    + ' · unattended ' + p.worked_min + ' min' + (p.own_share !== null ? ' (' + pct(p.own_share) + ')' : '') + ' · waited on you ' + p.waited_h + 'h' + (p.waited_median_h !== null ? ' (median ' + p.waited_median_h + 'h)' : '') + (by ? '  (' + by + ')' : '')];
 }
 
 /** What the built app sends for its list screens, as the makers measured it (notes/<item>.measured.json). */

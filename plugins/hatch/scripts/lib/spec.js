@@ -143,6 +143,20 @@ function str(v, what) {
   return v.trim();
 }
 
+/** Who might misuse this idea and what must never happen, written before anything is built: `[{who, never}]`.
+ *  Short and few on purpose: the builder and the security reviewer read every line for every thing. */
+const THREATS_MAX = 8, THREAT_CHARS = 200;
+function threatList(v) {
+  if (!Array.isArray(v)) throw new Invalid('threats must be a list');
+  if (v.length > THREATS_MAX) throw new Invalid('threats: at most ' + THREATS_MAX + '; keep the ones that would hurt someone');
+  return v.map((t, i) => {
+    if (!t || typeof t !== 'object') throw new Invalid('threats[' + i + '] must be an object with who and never');
+    const who = str(t.who, 'threats[' + i + '].who'), never = str(t.never, 'threats[' + i + '].never');
+    if (who.length > THREAT_CHARS || never.length > THREAT_CHARS) throw new Invalid('threats[' + i + ']: one short line each, at most ' + THREAT_CHARS + ' characters');
+    return { who, never };
+  });
+}
+
 function strList(v, what) {
   if (!Array.isArray(v)) throw new Invalid(what + ' must be a list');
   return v.map((x, i) => str(x, what + '[' + i + ']'));
@@ -243,7 +257,7 @@ function applyDecisions(spec, v) {
   }
 }
 
-const CHANGE_KEYS = ['add', 'edit', 'remove', 'decisions', 'out', 'open_questions', 'mock', 'look_from'];
+const CHANGE_KEYS = ['add', 'edit', 'remove', 'decisions', 'out', 'open_questions', 'mock', 'look_from', 'threats'];
 // Where the look comes from, when the person already has one (an app this replaces, their brand, their other apps):
 // a folder, a link or a few words. The designer starts from it, so the first drawing is already theirs.
 const LOOK_FROM_MAX = 500;
@@ -327,6 +341,7 @@ function applyChange(spec, patch, interview, status = new Map()) {
   if (patch.out !== undefined) trial.out = strList(patch.out, 'out');
   if (patch.look_from !== undefined) trial.look_from = str(patch.look_from, 'look_from').slice(0, LOOK_FROM_MAX);
   if (patch.open_questions !== undefined) trial.open_questions = strList(patch.open_questions, 'open_questions');
+  if (patch.threats !== undefined) trial.threats = threatList(patch.threats);
   Object.assign(spec, trial);
   return res;
 }
@@ -352,6 +367,7 @@ function applyPatch(spec, patch, interview) {
       case 'memory': spec.memory = !!v; break;
       case 'out': spec.out = strList(v, k); break;
       case 'open_questions': spec.open_questions = strList(v, k); break;
+      case 'threats': spec.threats = threatList(v); break;
       case 'items': {
         if (!Array.isArray(v)) throw new Invalid('items must be a list');
         if (v.length > maxItems) throw new Invalid('two_ideas: ' + v.length + ' things is more than ' + maxItems + '; that is two ideas');

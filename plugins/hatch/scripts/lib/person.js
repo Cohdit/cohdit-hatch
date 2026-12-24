@@ -16,6 +16,8 @@
  *             counted up to ATTEND_S. Reading what Claude said and typing the answer; a walk to the kettle is not counted.
  *   waited    the hours between Claude stopping and the person's next message, uncounted above ATTEND_S as attention
  *             but counted here whole: how long the work sat still for want of a word.
+ *   worked    the time Hatch worked with nobody attending: from a message to the stop that ended its turn, and the part of
+ *             a gap between two messages that was not counted as attention. Whole, in or out of the window by its end.
  *   nudges    messages that only keep the work going ("continue", "what's left"): each is a stop Hatch should not have made.
  */
 const fs = require('fs');
@@ -137,17 +139,20 @@ function median(xs) {
 /** The person's time between `since` and `until` (Dates), over `done` finished things. null when nothing was recorded. */
 function summary(recs, since, until, done) {
   const last = new Map();                              // session → the line before
-  let messages = 0, nudges = 0, shown = 0, attend = 0, chars = 0;
+  let messages = 0, nudges = 0, shown = 0, attend = 0, chars = 0, worked = 0;
   const waits = [];
   const byRun = {};
   for (const r of recs) {
     const t = ml.parseTs(r.ts);
     const prev = last.get(r.s);
     last.set(r.s, { k: r.k, t });
+    const inside = t >= since && t < until;
+    if (r.k === 'stopped' && inside && prev && prev.k === 'said') worked += Math.max(0, (t.getTime() - prev.t.getTime()) / 1000);
     if (r.k !== 'said' || r.kind === 'command') continue;
-    if (t < since || t >= until) continue;
+    if (!inside) continue;
     const gap = prev ? Math.max(0, (t.getTime() - prev.t.getTime()) / 1000) : FIRST_S;
     const a = Math.min(gap, ATTEND_S);
+    if (prev && prev.k === 'said') worked += gap - a;       // a message sent while Hatch was still at work
     messages += 1;
     attend += a;
     chars += r.n || 0;
@@ -166,6 +171,8 @@ function summary(recs, since, until, done) {
     minutes: Math.round(minutes * 10) / 10,
     minutes_per_done: done ? Math.round(minutes / done * 10) / 10 : null,
     nudge_share: nudges / messages,
+    worked_min: Math.round(worked / 60 * 10) / 10,
+    own_share: worked + attend > 0 ? worked / (worked + attend) : null,
     waited_h: Math.round(waits.reduce((s, x) => s + x, 0) * 10) / 10,
     waited_median_h: waits.length ? Math.round(median(waits) * 100) / 100 : null,
     by_run: by,

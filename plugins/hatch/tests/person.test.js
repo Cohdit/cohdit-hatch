@@ -88,6 +88,8 @@ test('the summary: attention is capped, waiting is whole, nudges are counted, co
   assert.equal(s.waited_h, 3);                                    // 2 minutes + 3 hours, to one place
   assert.equal(s.waited_median_h, 1.52);
   assert.deepEqual(s.by_run, { between: 5, dream: 3, try: 1 });
+  assert.equal(s.worked_min, 58, 'two turns: 2 minutes and 56, each from a message to the stop that ended it');
+  assert.equal(Math.round(s.own_share * 100), 87);
   assert.equal(person.summary(recs, D('2026-12-01T00:00:00Z'), D('2026-12-02T00:00:00Z'), 2), null, 'nothing in the window');
   assert.equal(person.summary(recs, D('2026-11-01T00:00:00Z'), D('2026-11-02T00:00:00Z'), 0).minutes_per_done, null);
 });
@@ -99,9 +101,9 @@ test('the scorecard says the person\'s time at every level, and nothing when non
   stopped(repo, '2026-11-01T09:02:00Z');
   said(repo, '2026-11-01T11:02:00Z', 'continue');
   const R = (lvl, ...more) => H.run('render.js', ['score', '--cohdit', path.join(repo, '.cohdit'), '--level', lvl, '--now', '2026-11-01T12:00:00Z', ...more]).out;
-  assert.match(R('tech'), /9 your time {14}6 min · 2 messages · nudges 1 \(50%; target 0\) · waited on you 2h \(median 2h\)/);
-  assert.match(R('plain'), /Your time: about 6 minutes\. 1 of your 2 messages only kept it going\./);
-  assert.match(R('product'), /Your time: 6 min; 1 of 2 messages were nudges; waited on you 2 hours\./);
+  assert.match(R('tech'), /9 your time {14}6 min · 2 messages · nudges 1 \(50%; target 0\) · unattended 2 min \(25%\) · waited on you 2h \(median 2h\)/);
+  assert.match(R('plain'), /Your time: about 6 minutes\. 1 of your 2 messages only kept it going\.\nHatch worked about 2 minutes on its own\./);
+  assert.match(R('product'), /Your time: 6 min; 1 of 2 messages were nudges; waited on you 2 hours\. Hatch worked 2 minutes unattended \(25% of the time spent\)\./);
   assert.equal(JSON.parse(R('tech', '--json')).person.nudges, 1);
 });
 

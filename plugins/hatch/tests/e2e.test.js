@@ -319,6 +319,26 @@ test('a commit made past the gate sets the thing aside: the checks never ran on 
   assert.match(require('../scripts/lib/ledger').readBlob(path.join(dir, '.cohdit'), why.f.blob, dir), /not made through the gate/);
 });
 
+test('who might misuse it is agreed once, and the builder and the reviewers are each handed the same lines', () => {
+  const h = home();
+  const dir = idea(h, 'Misuse');
+  const T = [{ who: 'Someone signed in', never: 'opens another person\'s booking' }];
+  assert.equal(run(h, ['idea', 'change', '--dir', dir, '--json', JSON.stringify({ threats: [{ who: 'x' }] })]).code, 64, 'a line needs both halves');
+  assert.equal(run(h, ['idea', 'change', '--dir', dir, '--json', JSON.stringify({ threats: new Array(9).fill(T[0]) })]).code, 64, 'few, so every one is read');
+  const c = run(h, ['idea', 'change', '--dir', dir, '--json', JSON.stringify({ threats: T })]);
+  assert.equal(c.code, 0, c.err);
+  B(h, dir, ['open']);
+  B(h, dir, ['next']);
+  put(dir, 'e2e/item-001.spec.ts', SPEC('app/grid.txt'));
+  const t = B(h, dir, ['tested', 'ITEM-001', '--return', WRITTEN]);
+  const line = /## Who might misuse it, and what must never happen\n[^\n]+\n1\. Someone signed in: opens another person's booking/;
+  assert.match(fs.readFileSync(hintOf(t, 'brief'), 'utf8'), line, 'the builder is told before it builds');
+  put(dir, 'app/grid.txt', 'A\n');
+  assert.equal(B(h, dir, ['commit', '-m', 'Letter grid']).code, 0);
+  const r = B(h, dir, ['built', 'ITEM-001', '--return', DONE]);
+  assert.match(fs.readFileSync(hintOf(r, 'diff'), 'utf8'), line, 'the reviewers hold the work against the same lines');
+});
+
 test('what lands is what was reviewed: a branch moved after the reviewers read it is set aside', () => {
   const h = home();
   const dir = idea(h, 'Moved');

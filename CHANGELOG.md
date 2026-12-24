@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.66 — time on its own, and a misuse list (2026-12-24)
+
+- The scorecard now shows how long Hatch worked without you, beside the minutes you gave it.
+- Before building, Hatch writes down who might misuse your idea. The builder and the security check work from that list.
+
 ## 0.0.65 — builds start again, and Hatch learns who catches what (2026-12-24)
 
 - Fixed: every build stopped in seconds with "Built 0 of 0 things". Hatch's own safety check refused the builder's

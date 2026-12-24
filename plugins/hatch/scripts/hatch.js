@@ -19,7 +19,7 @@
  *   hatch.js memory [stop-idle]          how close this computer is to running out of memory, what uses it (app servers, idle
  *                                        or in use), what to close; stop-idle stops idle app servers only
  *                                       front of the status line, or takes it out (setup puts it there)
- *   hatch.js idea change [--dir d] --json <patch|->   (agreed idea: add, edit, remove, decisions, out, open_questions, look_from)
+ *   hatch.js idea change [--dir d] --json <patch|->   (agreed idea: add, edit, remove, decisions, out, open_questions, look_from, threats)
  *   hatch.js idea reopen [--dir d]                    (agreed idea: back to the interview, agree again)
  *                                       record what the interview learned; prints the one-line shape so far
  *   hatch.js idea show [--dir d] [--full]
@@ -2488,7 +2488,8 @@ function cmdBuild(argv) {
         // What a local idea runs, checks with and installs is never taken unread: a change to its file is always reviewed.
         if (lc.isLocal(cfg) && files.includes(lc.FILE)) for (const a of ['checker', 'lens-security']) if (!lenses.includes(a)) lenses.push(a);
         if (!lenses.length) return gate(dir, cur, spec, item, lvl, lead);
-        fs.writeFileSync(bd.diffPath(dir, item), diff + heldTestText(dir, item, o) + mk.reviewSection(dir, item) + lookText(dir, cfg, item, o, lenses) + roundText(o, cfg));
+        const threats = bd.threatSection(spec).join('\n');             // the reviewers hold the work against the same lines the builder was given
+        fs.writeFileSync(bd.diffPath(dir, item), diff + heldTestText(dir, item, o) + mk.reviewSection(dir, item) + lookText(dir, cfg, item, o, lenses) + (threats ? '\n' + threats + '\n' : '') + roundText(o, cfg));
         for (const a of lenses) lead.push(['DISPATCH', { agent: a, model: dispModel(dir, a) }, item]);
         o.phase = 'review';
         o.reviewed_at = bd.fullSha(dir, o.branch);              // exactly what the reviewers read: the gate lands this and nothing else
