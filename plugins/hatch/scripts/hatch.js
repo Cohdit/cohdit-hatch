@@ -143,6 +143,7 @@ const e2 = require('./lib/e2e');
 const ra = require('./lib/realapp');
 const mem = require('./lib/memory');
 const mt = require('./lib/metrics');
+const ct = require('./lib/caught');
 const render = require('./render');
 
 const USAGE = fs.readFileSync(__filename, 'utf8').split('/**')[1].split('*/')[0].replace(/^ \* ?/gm, '');
@@ -426,9 +427,12 @@ function cmdIdea(argv) {
     hint('dir', dir);
     if (sub === 'set') {
       const spec = sp.load(dir);
+      const before = new Map((spec.items || []).map((i) => [i.id, JSON.stringify(i)]));
       const asked = sp.applyPatch(spec, readPatch(rest), sp.loadInterview());
       sp.save(dir, spec);
       const local = sp.readLocal(dir);
+      // Which things the person's last message made or changed: ids only (lib/caught.js).
+      ct.safe(dir, () => ct.touched(dir, null, (spec.items || []).filter((i) => before.get(i.id) !== JSON.stringify(i)).map((i) => i.id)));
       if (asked.length && local.dream_run) {
         appendEvents(cd, local.dream_run, asked.map((g) => ['ASK', { goal: g, n: ++local.asked }]));
         sp.writeLocal(dir, local);
@@ -1077,11 +1081,13 @@ function secondPass(dir, home, cur, spec, status, cfg, lvl) {
 /** An item is finished without a merge: set aside or refused. */
 function setAside(dir, cur, item, lvl, recs) {
   const o = cur.open[item];
+  const size = ct.safe(dir, () => ct.sizeOf(bd.git(['diff', '--shortstat', o.base + '..' + o.branch], dir, false)), {});
   e2.drop(dir, item);                                            // its browser test is written again if it is tried again
   const kept = bd.keepWork(dir, o);                              // committed work is kept, never deleted
   if (kept) hint('kept', kept);
   bd.releaseClaim(dir, o.branch);
   const written = bd.emit(dir, cur.run, recs);
+  ct.safe(dir, () => { ct.itemSum(dir, cur.run, item, 'set_aside', size || {}, Object.keys(bd.loadLenses()), o.rounds); ct.closed(dir, cur.run, item, false, o.rounds); });
   delete cur.open[item];
   bd.saveActive(dir, cur);
   bd.resetTree(dir);                                             // the maker's half work never reaches the next thing
@@ -1112,9 +1118,16 @@ function verifyNow(dir, cur, cfg, lvl, quiet, once, real) {
   if (lc.isLocal(cfg) && !lc.isSet(cfg) && (bd.git(['check-ignore', lc.FILE], dir, false) || '').trim()) unset.push(lc.FILE + ' is ignored by git: it must be committed with the setup');
   const checks = () => spawnSync(cfg.verify, { cwd: dir, shell: true, encoding: 'utf8', timeout: bd.LONG_MS, env: lc.isLocal(cfg) ? lc.env(env) : env });
   // A local idea's checks are the builder's own programs: they get none of the person's keys, and cannot rewrite Hatch's settings.
-  const headWas = lc.isLocal(cfg) ? bd.git(['rev-parse', 'HEAD'], dir, false) : null;
-  let r = unset.length ? { status: 1, stdout: unset.join('\n'), stderr: '' } : lc.isLocal(cfg) ? lc.guarded(sp.cohditDir(dir), checks).result : checks();
-  if (lc.isLocal(cfg) && bd.git(['rev-parse', 'HEAD'], dir, false) !== headWas) r = { status: 1, stdout: 'the checks committed or moved this branch; committing is the gate\'s alone', stderr: '' };
+  // Nor move a branch, nor touch git's own settings and hooks: each is put back, and the checks count as failed.
+  let r;
+  if (unset.length) r = { status: 1, stdout: unset.join('\n'), stderr: '' };
+  else if (!lc.isLocal(cfg)) r = checks();
+  else {
+    const s = bd.sealed(dir, () => lc.guarded(sp.cohditDir(dir), checks).result, bd.laneMoves(dir, cur));
+    r = s.result;
+    if (s.moved.length) r = { status: 1, stdout: 'the checks committed or moved a branch (' + s.moved.join(', ') + '); committing is the gate\'s alone. It was put back', stderr: '' };
+    else if (s.tampered.length) r = { status: 1, stdout: 'the checks changed git\'s own settings or hooks; they were put back', stderr: '' };
+  }
   let rc = r.status === null ? 1 : r.status;
   const dur_s = Math.max(0, Math.round((Date.now() - t0) / 1000));
   let tail = ((r.stdout || '') + (r.stderr || '')).trim().split('\n').slice(-60).join('\n');
@@ -1148,6 +1161,7 @@ function verifyNow(dir, cur, cfg, lvl, quiet, once, real) {
     }
   }
   verifyNow.last = rc !== 0 ? tail : '';
+  verifyNow.fields = Object.assign({ cov_short: cov !== null && !!cfg.coverage_min && cov < cfg.coverage_min }, f);
   if (rc !== 0 && tail) f.cmd = bd.blob(dir, tail);
   const recs = bd.emit(dir, cur.run, [['VERIFY', f, item]]);
   say(dir, recs, lvl);
@@ -1183,8 +1197,8 @@ function firstPass(dir, cur, spec, cfg, lvl) {
 
 /** A local idea's setup passed: its file is copied into Hatch's own settings, and the gate runs that copy from now
  *  on, so no later change weakens the checks by editing the file. */
-function keepSetup(dir, setup) {
-  const h = lc.parse(bd.git(['show', bd.mainBranch(dir) + ':' + lc.FILE], dir, false));   // the file as reviewed and landed, never a copy lying in the folder
+function keepSetup(dir, setup, sha) {
+  const h = lc.parse(bd.git(['show', (sha || bd.mainBranch(dir)) + ':' + lc.FILE], dir, false));   // the file in the very commit that was reviewed and landed: never a copy lying in the folder, never wherever main points now
   if (!h || lc.problems(h).length) return;
   const cfg = bd.readCfg(dir);
   if (setup && !lc.isSet(cfg)) cfg.local = lc.clean(h);
@@ -1219,9 +1233,14 @@ function gate(dir, cur, spec, item, lvl, lead) {
       bd.git(['commit', '-q', '-m', 'Hatch: the browser check for ' + item], dir);
     }
   }
-  let landed = false;
+  let landed = false, landedSha = null;
   for (let attempt = 0; attempt < 3 && !landed; attempt++) {
     const base = bd.baseSha(dir);
+    // A local idea's main line moves by Hatch's own landings and nothing else: a commit put there by a program the
+    // builder ran was never reviewed, and is not built on.
+    if (base && base !== o.base && lc.isLocal(cfg) && !bd.hasRemote(dir) && !bd.landedOnly(dir, o.base, base, bd.allRecords(bd.homeDir(dir, cur)))) {
+      return blocked(dir, cur, item, lvl, 'other', 'the main line changed while this was being built, and not by a finished thing: someone or something committed to it directly. Nothing was built on that change', lead);
+    }
     if (base && base !== o.base) {
       if (!bd.rebaseOnto(dir, base, o.branch)) {
         if (!o.clashed) return clash(dir, cur, spec, cfg, item, lvl, lead, 'conflict');
@@ -1238,10 +1257,10 @@ function gate(dir, cur, spec, item, lvl, lead) {
     if (!bd.hasRemote(dir)) {
       bd.toMain(dir);
       if (bd.git(['merge', '-q', '--ff-only', o.branch], dir, false) === null) return blocked(dir, cur, item, lvl, 'other', 'the finished work could not be merged onto main', lead);
-      landed = true;
+      landed = true; landedSha = sha;
     } else {
       const pushed = bd.pushMain(dir, sha, base);
-      if (pushed === 'ok') { bd.toMain(dir); landed = true; }
+      if (pushed === 'ok') { bd.toMain(dir); landed = true; landedSha = sha; }
       // Turned away for good (a permission, a protected main line): building it again would be turned away again.
       else if (pushed === 'refused') return blocked(dir, cur, item, lvl, 'access', bd.pushMain.why, lead);
     }
@@ -1263,7 +1282,11 @@ function gate(dir, cur, spec, item, lvl, lead) {
   if (o.e2e && o.e2e.stand_ins && o.e2e.stand_ins.length) { fs.mkdirSync(path.dirname(stood), { recursive: true }); fs.writeFileSync(stood, o.e2e.stand_ins.join('\n') + '\n'); } else fs.rmSync(stood, { force: true });
   const recs = (lead || []).concat([['GATE', { result: 'pass' }, item], ['DONE', done, item]]);
   const written = bd.emit(dir, cur.run, recs);
-  if (lc.isLocal(cfg) && o.reviewed) keepSetup(dir, !!(spec.items.find((i) => i.id === item) || {}).setup);   // only what a reviewer read is kept
+  ct.safe(dir, () => {                                           // the denominators, and how each problem on this thing ended
+    ct.itemSum(dir, cur.run, item, 'done', ct.sizeOf(bd.git(['diff', '--shortstat', o.base + '..' + o.branch], dir, false)), Object.keys(bd.loadLenses()), o.rounds);
+    ct.closed(dir, cur.run, item, true, o.rounds);
+  });
+  if (lc.isLocal(cfg) && o.reviewed) keepSetup(dir, !!(spec.items.find((i) => i.id === item) || {}).setup, landedSha);   // only what a reviewer read is kept
   bd.releaseClaim(dir, o.branch);
   bd.git(['branch', '-q', '-D', o.branch], dir, false);
   e2.drop(dir, item);
@@ -1543,7 +1566,7 @@ function notDone(dir) {
 
 /** Every report waiting in `.cohdit/reports/` (pulled from the live app's store first) becomes a bug on
  *  the list; the files are removed once in. Returns the new bugs. */
-function importReports(dir, cfg) {
+function importReports(dir, cfg, run) {
   const into = path.join(sp.cohditDir(dir), 'reports');
   sh.pullReports(doc.runner(), dir, cfg, (cfg.hosting || {}).scope || null, into);
   const bugs = [];
@@ -1552,7 +1575,11 @@ function importReports(dir, cfg) {
     const r = ml.readJson(f, null);
     if (r && r.saw) {
       const bug = sp.addBug(dir, reportBug(r), notDone(dir));
-      if (!bug.twin) { bugs.push(bug); if (r.filed) bugs.filed.push(bug.id); }
+      if (!bug.twin) {
+        bugs.push(bug);
+        if (r.filed) bugs.filed.push(bug.id);
+        ct.safe(dir, () => ct.found(dir, run || null, bug.id, r.filed ? 'person' : 'user', r.filed ? 'bug' : 'report', r.filed ? 'try' : 'live', null));
+      }
     }
     fs.unlinkSync(f);
   }
@@ -2256,7 +2283,11 @@ function cmdBuild(argv) {
       if (!item) return fail('nothing is being built; there is no branch to commit on');
       if (cur.open[item].phase === 'tester') return fail('the test for ' + item + ' is still being written; nothing to commit yet');
       if (guardTests(dir, cfg).length + guardChecks(dir, cfg).length) return 1;   // over the cost limit still commits: work that passes is kept
-      if (verifyNow(dir, cur, cfg, lvl, false, false, true) !== 0) { hint('hint', 'checks_failed'); return 1; }
+      if (verifyNow(dir, cur, cfg, lvl, false, false, true) !== 0) {
+        ct.safe(dir, () => ct.gateFailed(dir, cur.run, item, verifyNow.fields || {}));   // a fixed rule said no, at the gate
+        hint('hint', 'checks_failed');
+        return 1;
+      }
       bd.git(['add', '-A', '--', '.', ':(exclude).cohdit'], dir);
       const staged = (bd.git(['diff', '--cached', '--name-only'], dir, false) || '').split('\n').filter((f) => f && !f.startsWith('.cohdit/'));
       if (!staged.length) { hint('hint', 'nothing_to_commit'); return 1; }
@@ -2301,14 +2332,15 @@ function cmdBuild(argv) {
         return 64;
       }
       const env = lc.env(process.env, { PATH: tools.pathWithExtras(), CI: '1' });   // none of the person's keys or sign-ins
-      const refs = () => bd.git(['rev-parse', 'HEAD'], dir, false);   // this folder's own line: only the gate moves it
-      const was = refs();
-      const g = lc.guarded(sp.cohditDir(dir), () => spawnSync(name, parts.slice(1), { cwd: dir, shell: false, encoding: 'utf8', timeout: bd.LONG_MS, env }));
+      // Every branch, and git's own settings and hooks: only the gate moves the one, and nothing of the builder's the other.
+      const seal = bd.sealed(dir, () => lc.guarded(sp.cohditDir(dir), () => spawnSync(name, parts.slice(1), { cwd: dir, shell: false, encoding: 'utf8', timeout: bd.LONG_MS, env })), bd.laneMoves(dir, cur));
+      const g = seal.result;
       const r = g.result;
       const said = ((r.stdout || '') + (r.stderr || '') + (r.error ? '\n' + r.error.message : '')).trim().split('\n').slice(-80).join('\n');
       if (said) process.stdout.write(said + '\n');
       if (g.back) { process.stderr.write('hatch: Hatch\'s own settings are not yours to change; they were put back\n'); hint('hint', 'protected'); return 1; }
-      if (refs() !== was) { process.stderr.write('hatch: that run committed or moved a branch. Committing is the gate\'s: use `build commit`.\n'); hint('hint', 'protected'); return 1; }
+      if (seal.moved.length) { process.stderr.write('hatch: that run committed or moved a branch (' + seal.moved.join(', ') + '); it was put back. Committing is the gate\'s: use `build commit`.\n'); hint('hint', 'protected'); return 1; }
+      if (seal.tampered.length) { process.stderr.write('hatch: git\'s own settings and hooks are not yours to change; they were put back\n'); hint('hint', 'protected'); return 1; }
       return r.status === 0 ? 0 : 1;
     }
     if (sub === 'tested') {                                      // the tester's report: its one file is checked, seen to fail, and held
@@ -2394,6 +2426,7 @@ function cmdBuild(argv) {
         if (r.try_note) bd.writeNote(bd.homeDir(dir, cur), item, r.try_note);
         if (r.measured && r.measured.length) bd.writeMeasured(bd.homeDir(dir, cur), item, r.measured);
         if (r.words) bd.markWords(bd.homeDir(dir, cur), item);
+        ct.safe(dir, () => ct.explained(dir, cur.run, item, r.origin, spec));   // where a problem a person found came from, as its fixer judged
         if (r.verdict === 'refused') {
           cur.stop = 'refused';
           if (cur.lead) { const L = bd.laneGroup(dir, cur)[0]; L.cur.stop = 'refused'; bd.saveActive(L.dir, L.cur); }
@@ -2458,6 +2491,7 @@ function cmdBuild(argv) {
       o.review.got[agent] = { verdict: r.verdict, must_fix: r.must_fix, nits: r.nits, unproved: r.unproved || [] };
       bd.saveActive(dir, cur);
       bd.emit(dir, cur.run, [['REVIEW', { must_fix: r.must_fix.length, nits: r.nits, agent }, item], ['RETURN', { agent, verdict: r.verdict }, item]]);
+      ct.safe(dir, () => ct.reviewed(dir, cur.run, item, agent, r, 'check', spec));   // one record per problem, with what the reviewer judged
       if (o.review.expected.some((a) => !o.review.got[a])) { awaitReview(dir, item, o); return 0; }
       const got = o.review.got;
       if (o.cases && got.checker) {                              // the reviewer's word over the builder's own tags
@@ -2594,6 +2628,7 @@ function recordResult(dir, t, item, result, note, lvl) {
   const f = { result };
   if (result === 'fail') f.blob = bd.blob(dir, note || '(no detail)');
   const recs = bd.emit(dir, t.run, [['TRY_RESULT', f, item]]);
+  if (result === 'fail') ct.safe(dir, () => ct.found(dir, t.run, item, 'person', 'try', 'try'));   // found by the person after every check passed
   t.results[item] = result;
   bd.land(dir, t, 'Hatch: ' + item + ' tried');
   tr.save(dir, t);
@@ -2860,7 +2895,16 @@ function cmdShare(argv) {
       fs.rmSync(asked, { force: true });                           // one yes, one install
       if (!shown || shown.cmd !== stamp.cmd || shown.main !== stamp.main) { process.stdout.write('Say "share it" and I\'ll ask first.\n'); hint('hint', 'no_run'); return 2; }
       const env = lc.env(process.env, { PATH: tools.pathWithExtras() });
-      const r = spawnSync(here.install, { cwd: dir, shell: true, encoding: 'utf8', timeout: bd.LONG_MS, env });
+      // Installed from a clean copy of the reviewed main line, kept for the installed thing to live in: a file git
+      // ignores (built output, a dependency folder) was never reviewed, so nothing lying in the project folder counts.
+      let from;
+      try { from = bd.exportTree(dir, stamp.main, path.join(sp.homeDir(), 'Hatch', '.installed', path.basename(dir))); fs.rmSync(path.join(from, ml.COHDIT_DIR), { recursive: true, force: true }); } catch (e) {   // Hatch's own records are no part of what is installed
+        process.stderr.write('hatch: ' + String(e && e.message || e) + '\n');
+        process.stdout.write('I couldn\'t put it on this computer. Say "show me the details" to see why.\n');
+        hint('hint', 'install_failed');
+        return 1;
+      }
+      const r = spawnSync(here.install, { cwd: from, shell: true, encoding: 'utf8', timeout: bd.LONG_MS, env });
       if (r.status !== 0) {
         process.stderr.write('hatch: ' + ((r.stdout || '') + (r.stderr || '')).trim().split('\n').slice(-12).join('\n') + '\n');
         process.stdout.write('I couldn\'t put it on this computer. Say "show me the details" to see why.\n');
@@ -3013,10 +3057,22 @@ function realPath(p) {
 function parts(p) { return p.split(path.sep).map((x) => x.toLowerCase()); }
 function inside(abs, root) { const a = parts(abs).join('/'), r = parts(root).join('/'); return a === r || a.startsWith(r + '/'); }
 
-/** The verb and sub-command of an allowed call of this script: ['build', 'verify']. */
+/** The verb and sub-command of an allowed call of this script: ['build', 'verify']. Read from the start of the command,
+ *  as allowDecision reads it: `node <script> <verb> <sub>`, each a bare lower-case word. A quoted or escaped word, or the
+ *  same words further along (in a path, in an argument), is not the call: ['', ''] is refused by every rule that asks. */
 function callOf(command) {
-  const m = /hatch\.js["']?\s+([a-z]+)(?:\s+([a-z]+))?/.exec(String(command || ''));
+  let cmd = String(command || '');
+  if (process.env.CLAUDE_PLUGIN_ROOT) cmd = cmd.split('${CLAUDE_PLUGIN_ROOT}').join(process.env.CLAUDE_PLUGIN_ROOT);
+  const m = /^\s*node\s+(?:"[^"]+"|'[^']+'|[^\s"']+)\s+([a-z]+)(?=\s|$)(?:\s+([a-z]+)(?=\s|$))?/.exec(cmd);
   return m ? [m[1], m[2] || ''] : ['', ''];
+}
+/** Whether a command is an agent reading its own instructions and nothing more: `node <this script> content agent <who>`,
+ *  the whole command (a trailing `2>&1` aside). Never another agent's, never a skill, never an argument after it. */
+function ownInstructions(command, who, hatchPath) {
+  let cmd = String(command || '');
+  if (process.env.CLAUDE_PLUGIN_ROOT) cmd = cmd.split('${CLAUDE_PLUGIN_ROOT}').join(process.env.CLAUDE_PLUGIN_ROOT);
+  const m = /^\s*node\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s+content\s+agent\s+([a-z-]+)(?:\s+2>&1)?\s*$/.exec(cmd);
+  return !!m && m[4] === who && path.resolve(m[1] || m[2] || m[3]) === path.resolve(hatchPath);
 }
 const READ_TOOLS = ['Read', 'Glob', 'Grep'];     // a maker in a second lane works in a side copy outside the session's folder
 
@@ -3073,7 +3129,7 @@ function denyDecision(h, projects, home, hatchPath) {
     if (tool === 'Bash' && (who === 'maker' || who === 'runner') && hatchPath && !allowDecision(h, projects, hatchPath)) return 'Hatch: the ' + who + ' runs Hatch\'s own script, one call at a time, and nothing else';
     if (tool === 'Bash' && (who === 'maker' || who === 'runner') && hatchPath) {   // and only its own part of the script: never the idea, a try or a share
       const [verb, sub] = callOf(inp.command);
-      if (verb !== 'build' || (who === 'maker' && !MAKER_CALLS.includes(sub))) return 'Hatch: the ' + who + ' builds; that call is not its to make';
+      if (ownInstructions(inp.command, who, hatchPath)) { /* the first thing its page tells it to do */ } else if (verb !== 'build' || (who === 'maker' && !MAKER_CALLS.includes(sub))) return 'Hatch: the ' + who + ' builds; that call is not its to make';
     }
     const target = inp.file_path || inp.notebook_path;
     if (EDIT_TOOLS.includes(tool) && target) {
@@ -3225,7 +3281,7 @@ function cmdFix(argv) {
         cur = { run, started: ml.utcNow(), skill: 'fix', session, open: {}, review: { expected: Object.keys(bd.loadLenses()), got: {} }, bugs: [] };
         bd.saveActive(dir, cur);
         bd.emit(dir, run, [['RUN_START', bd.runStart(null, 'fix')]]);
-        const reported = importReports(dir, cfg);
+        const reported = importReports(dir, cfg, run);
         for (const b of reported) { cur.bugs.push(b.id); bd.emit(dir, run, [['FINDING', { scope: 'in', sev: 'medium', blob: bd.blob(dir, b.criteria[0]) }, b.id]]); }
         bd.saveActive(dir, cur);
         sayLine(dir, lvl, 'reported', reported.length);
@@ -3263,7 +3319,9 @@ function cmdFix(argv) {
         if (bug.twin) continue;
         cur.bugs.push(bug.id);
         bd.emit(dir, cur.run, [['FINDING', { scope: 'in', sev: 'high', blob: bd.blob(dir, text) }, bug.id]]);
+        ct.safe(dir, () => ct.reviewed(dir, cur.run, bug.id, agent, { must_fix: [m], nits: 0 }, 'scan', sp.load(dir)));
       }
+      ct.safe(dir, () => ct.reviewed(dir, cur.run, null, agent, { must_fix: [], nits: r.nits, nit_kinds: r.nit_kinds }, 'scan', null));
       bd.saveActive(dir, cur);
       const left = cur.review.expected.filter((a) => !cur.review.got[a]);
       hint('agents', left.join(','));
@@ -3391,6 +3449,50 @@ function shareNumbers(dir, run) {
     const c = new render.Ctx({ level: 'tech', cohdit: sp.cohditDir(dir) });
     mt.record(c, run, render).catch(() => {});
   } catch (e) { /* numbers never get in the way of a build */ }
+}
+
+/** `said`: one record for the message the person just typed. The skill read it and passes fixed picks only
+ *  (`--json {type, field, risk[], unsaid[], contra, items[]}`); the time and the length come from the hook's own line.
+ *  `--lists` prints those lists. Never a word of the message, never a failure, and nothing on stdout: a bad pick is left empty. */
+function cmdSaid(rest) {
+  let n = 0;
+  if (rest.includes('--lists')) {                                  // the fixed lists the picks come from, for whoever reads the message
+    const t = cz.load();
+    const alt = (name) => String(t.types[name] || '').replace(/^\^\(\?:|\)\$$/g, '').split('|').join(' | ');
+    process.stdout.write(['type: ' + alt('msgtype'), 'field: ' + alt('field'), 'risk (any that apply): ' + ((t.sets || {}).risk || []).join(' | '),
+      'unsaid (any that apply): ' + ((t.sets || {}).unsaid || []).join(' | '), 'contra: ' + alt('yn'), 'stage: ' + alt('stage')].join('\n') + '\n');
+    return 0;
+  }
+  try {
+    const dir = buildDir(rest);
+    let o = {};
+    const j = opt(rest, '--json');
+    try { o = JSON.parse(j === '-' ? fs.readFileSync(0, 'utf8') : (j || '{}')) || {}; } catch (e) { o = {}; }
+    const cur = bd.active(dir);
+    n = (ct.safe(dir, () => ct.said(dir, cur && bd.isLive(cur) ? cur.run : null, o, opt(rest, '--stage')), []) || []).filter((r) => r.c === 'MSG').length;
+  } catch (e) { /* no project here: nothing to record */ }
+  hint('recorded', String(n));                                     // for the skill, on stderr: nothing here is for the person to read
+  return 0;
+}
+
+/** `problems [--records]`: the four numbers about who catches what, from this project's own records; with
+ *  `--records`, every record behind them and the sentences they point at. Nothing is sent anywhere. */
+function cmdProblems(rest) {
+  try {
+    const dir = buildDir(rest);
+    const recs = ct.all(dir);
+    process.stdout.write(ct.report(ct.summary(recs)));
+    if (rest.includes('--records')) {
+      const mine = recs.filter((r) => ['PROBLEM', 'PROBLEM_WHY', 'PROBLEM_END', 'ITEM_SUM', 'ESCAPE', 'MSG', 'MSG_AFTER'].includes(r.c));
+      process.stdout.write('\n' + mine.map((r) => ml.dumps(r)).join('\n') + '\n');
+      const blobs = [...new Set(mine.map((r) => r.f.blob).filter(Boolean))];
+      for (const b of blobs) process.stdout.write('\nblob ' + b + '\n' + (ml.readBlob(sp.cohditDir(dir), b, dir) || '(missing)') + '\n');
+    }
+    return 0;
+  } catch (e) {
+    if (e instanceof sp.Invalid || e instanceof bd.Invalid) { process.stderr.write('hatch: ' + e.message + '\n'); return 64; }
+    throw e;
+  }
 }
 
 /** `scorecard`: how the builds have gone, at the person's level. */
@@ -3726,6 +3828,8 @@ function dispatch(argv) {
     case 'validate': return cmdValidate(argv.slice(1));
     case 'status': return cmdStatus(argv.slice(1));
     case 'metrics': return cmdMetrics(argv.slice(1));
+    case 'said': return cmdSaid(argv.slice(1));
+    case 'problems': return cmdProblems(argv.slice(1));
     case 'scorecard': return cmdScorecard(argv.slice(1));
     case 'try': return cmdTry(argv.slice(1));
     case 'share': return cmdShare(argv.slice(1));
@@ -3751,4 +3855,4 @@ function dispatch(argv) {
 }
 
 if (require.main === module) Promise.resolve(main(process.argv.slice(2))).then((code) => { process.exitCode = code; });
-module.exports = { main, writeSetupRun, newRunId, appendEvents, allowDecision, denyDecision, withSession };
+module.exports = { main, writeSetupRun, newRunId, appendEvents, allowDecision, denyDecision, withSession, callOf };

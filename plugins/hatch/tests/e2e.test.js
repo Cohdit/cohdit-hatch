@@ -360,6 +360,51 @@ test('the permission hook refuses, in any mode, an edit of Hatch\'s own settings
   assert.equal(As('general-purpose', 'Bash', { command: 'npm test' }), null);
 });
 
+test('the runner and the maker may each read their own instructions, and nothing else new', () => {
+  const hatch = require('../scripts/hatch');
+  const projects = ['/Users/p/Hatch/abc-friends'];
+  const hp = path.join(H.S, 'hatch.js');
+  const D = (agent_type, command) => hatch.denyDecision({ agent_type, tool_name: 'Bash', tool_input: { command } }, projects, '/Users/p', hp);
+  const call = (rest) => 'node "' + hp + '" ' + rest;
+  assert.equal(D('hatch:runner', call('content agent runner')), null);
+  assert.equal(D('hatch:maker', call('content agent maker')), null);
+  assert.equal(D('hatch:runner', call('content agent runner 2>&1')), null);
+  // Never another role's, never a skill, never `content` in general, never with anything after it.
+  for (const c of ['content agent maker', 'content agent checker', 'content skill build', 'content', 'content agent', 'content data lessons',
+    'content agent runner --dir /x', 'content agent runner maker', 'content agent "runner"', 'content  agent runner extra']) assert.match(D('hatch:runner', call(c)), /not its to make/, 'runner: ' + c);
+  for (const c of ['content agent runner', 'content skill build', 'content', 'content agent maker --dir /x', "content agent 'maker'"]) assert.match(D('hatch:maker', call(c)), /not its to make/, 'maker: ' + c);
+  // A decoy later in the command is not the call.
+  assert.match(D('hatch:runner', call('share go --note "hatch.js content agent runner"')), /not its to make/);
+  assert.match(D('hatch:runner', call('content agent runner') + ' && ls'), /nothing else/);
+  // What was refused before still is.
+  for (const c of ['share go', 'idea agree --local', 'try pass']) assert.match(D('hatch:runner', call(c + ' --dir "/Users/p/Hatch/abc-friends"')), /not its to make/, 'runner: ' + c);
+  for (const c of ['share go', 'idea agree --local', 'try pass', 'build close', 'build built ITEM-001']) assert.match(D('hatch:maker', call(c + ' --dir "/Users/p/Hatch/abc-friends"')), /not its to make/, 'maker: ' + c);
+});
+
+test('every command an agent\'s own page tells it to run is approved by the hook for that agent, with no question', () => {
+  const hatch = require('../scripts/hatch');
+  const agents = path.join(H.S, '..', 'agents');
+  const hp = path.join(H.S, 'hatch.js');
+  const before = process.env.CLAUDE_PLUGIN_ROOT;
+  process.env.CLAUDE_PLUGIN_ROOT = path.join(H.S, '..');
+  try {
+    let found = 0;
+    for (const file of fs.readdirSync(agents).filter((f) => f.endsWith('.md'))) {
+      const role = file.replace(/\.md$/, '');
+      const text = fs.readFileSync(path.join(agents, file), 'utf8');
+      for (const m of text.matchAll(/`(node [^`]+)`/g)) {
+        found += 1;
+        const h = { agent_type: 'hatch:' + role, tool_name: 'Bash', tool_input: { command: m[1] } };
+        assert.equal(hatch.denyDecision(h, [], '/Users/p', hp), null, role + ' is refused its own first call: ' + m[1]);
+        assert.ok(hatch.allowDecision(h, [], hp), role + ' would be asked about its own first call: ' + m[1]);
+      }
+    }
+    assert.ok(found >= 2, 'the runner and the maker each name a command');
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_PLUGIN_ROOT; else process.env.CLAUDE_PLUGIN_ROOT = before;
+  }
+});
+
 test('the tester is told whether the idea remembers anything: it reloads only when it does', () => {
   const b = require('../scripts/lib/build');
   const spec = { name: 'N', items: [{ id: 'ITEM-001', title: 'T', criteria: ['c'] }] };

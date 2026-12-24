@@ -38,7 +38,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawnSync, execFileSync } = require('child_process');
+const ct = require('./caught');
 const ml = require('./ledger');
 const cz = require('./codes');
 const sp = require('./spec');
@@ -138,6 +139,8 @@ function spoolFile(dir) { return path.join(ml.spoolDir(dir), 'spool.jsonl'); }
  *  Other runs' records stay in the spool: they belong to a session that is still working. */
 function flush(dir, run) {
   const file = spoolFile(dir);
+  // What was recorded with no run open joins this one; at its end, so do the messages nobody described (lib/caught.js).
+  ct.safe(dir, () => { if (ml.readJsonl(file).recs.some((r) => r.r === run && r.c === 'RUN_END')) ct.sweep(dir, run); ct.drain(dir, run); });
   const recs = ml.readJsonl(file).recs;
   const mine = recs.filter((r) => r.r === run);
   const rest = recs.filter((r) => r.r !== run);
@@ -158,6 +161,103 @@ function flush(dir, run) {
 // --- git ------------------------------------------------------------------------------------------
 
 function git(args, dir, check = true) { return ml.git(args, dir, check); }
+
+/** Git's own folder for this working copy and the one every copy shares (the same folder for the first copy). */
+function gitDirs(dir) {
+  const own = git(['rev-parse', '--absolute-git-dir'], dir, false);
+  const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir'], dir, false);
+  return [...new Set([own, common].filter(Boolean))];
+}
+
+/** Every file git reads its settings and hooks from, as {path: bytes}: `config`, `config.worktree`, `hooks/`, `info/`. */
+function gitFiles(dir) {
+  const out = {};
+  const take = (f) => { try { if (fs.statSync(f).isFile()) out[f] = fs.readFileSync(f).toString('base64'); } catch (e) { /* not there */ } };
+  for (const g of gitDirs(dir)) {
+    take(path.join(g, 'config')); take(path.join(g, 'config.worktree'));
+    for (const sub of ['hooks', 'info']) {
+      let names = [];
+      try { names = fs.readdirSync(path.join(g, sub)); } catch (e) { /* none */ }
+      for (const n of names) take(path.join(g, sub, n));
+    }
+  }
+  return out;
+}
+
+/** Every branch and tag and where each points, with what this copy has checked out. */
+function gitRefs(dir) {
+  const refs = {};
+  for (const line of (git(['for-each-ref', '--format=%(refname) %(objectname)'], dir, false) || '').split('\n')) {
+    const at = line.lastIndexOf(' ');
+    if (at > 0) refs[line.slice(0, at)] = line.slice(at + 1);
+  }
+  return { refs, on: git(['symbolic-ref', '-q', 'HEAD'], dir, false), head: git(['rev-parse', 'HEAD'], dir, false) };
+}
+
+/** Run a program the builder chose (`fn`), then look at what only Hatch may change: git's settings and hooks, and
+ *  where the branches point. Settings and hooks are always put back. A moved branch is put back too, unless
+ *  `expected(name, was, is)` says the move is another lane's own work (laneMoves). Returns {result, tampered: [files], moved: [refs]}; a caller fails the run when either is
+ *  not empty. */
+function sealed(dir, fn, expected) {
+  const files = gitFiles(dir), was = gitRefs(dir);
+  const out = { tampered: [], moved: [] };
+  try { out.result = fn(); } finally {
+    const now = gitFiles(dir);
+    for (const f of new Set(Object.keys(files).concat(Object.keys(now)))) {
+      if (files[f] === now[f]) continue;
+      out.tampered.push(f);
+      try { if (files[f] === undefined) fs.rmSync(f, { force: true }); else fs.writeFileSync(f, Buffer.from(files[f], 'base64')); } catch (e) { /* said below: the run fails either way */ }
+    }
+    const is = gitRefs(dir);
+    for (const name of new Set(Object.keys(was.refs).concat(Object.keys(is.refs)))) {
+      if (was.refs[name] === is.refs[name] || (expected && name !== was.on && expected(name, was.refs[name], is.refs[name]))) continue;
+      out.moved.push(name);
+      if (was.refs[name] === undefined) git(['update-ref', '-d', name], dir, false); else git(['update-ref', name, was.refs[name]], dir, false);
+    }
+    if (is.on !== was.on || is.head !== was.head) {
+      if (!out.moved.length) out.moved.push('HEAD');
+      if (was.on) git(['symbolic-ref', 'HEAD', was.on], dir, false); else if (was.head) git(['update-ref', '--no-deref', 'HEAD', was.head], dir, false);
+    }
+  }
+  return out;
+}
+
+/** With several lanes at work, the moves a run may see that are not its own doing: another lane's thing or side copy,
+ *  the copy of the shared repository, and main going forward by a finished thing. null with one lane: nothing moves. */
+function laneMoves(dir, cur) {
+  if (laneGroup(dir, cur).length < 2) return null;
+  const main = 'refs/heads/' + mainBranch(dir);
+  return (name, was, is) => /^refs\/(?:heads\/(?:item|hatch)\/|remotes\/)/.test(name)
+    || (name === main && !!was && !!is && landedOnly(dir, was, is, allRecords(homeDir(dir, cur))));
+}
+
+/** Whether main went from `from` to `to` only by Hatch's own hand: each commit between is part of a finished thing
+ *  (at or under a recorded DONE) or touches nothing but Hatch's own records. */
+function landedOnly(dir, from, to, recs) {
+  if (git(['merge-base', '--is-ancestor', from, to], dir, false) === null) return false;
+  const heads = [...new Set((recs || []).filter((r) => r.c === 'DONE' && r.f && r.f.head).map((r) => r.f.head))];
+  for (const c of (git(['rev-list', from + '..' + to], dir, false) || '').split('\n').filter(Boolean)) {
+    if (heads.some((h) => git(['merge-base', '--is-ancestor', c, h], dir, false) !== null)) continue;
+    const names = (git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-m', '--root', c], dir, false) || '').split('\n').filter(Boolean);
+    if (names.length && names.every((n) => n.startsWith(ml.COHDIT_DIR + '/'))) continue;
+    return false;
+  }
+  return true;
+}
+
+/** The project exactly as one commit has it, written into `dest` (emptied first): no file git ignores, nothing left
+ *  lying in the folder. Leaves the project's own checkout and index untouched. */
+function exportTree(dir, sha, dest) {
+  fs.rmSync(dest, { recursive: true, force: true });
+  fs.mkdirSync(dest, { recursive: true });
+  const index = path.join(ml.spoolDir(dir), 'export-index.' + process.pid);
+  const env = Object.assign({}, process.env, { GIT_INDEX_FILE: index });
+  try {
+    execFileSync('git', ['read-tree', sha], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    execFileSync('git', ['checkout-index', '-a', '-f', '--prefix=' + dest.split(path.sep).join('/') + '/'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  } finally { fs.rmSync(index, { force: true }); }
+  return dest;
+}
 
 /** git with a network timeout and the installers' PATH; {code, out, err}. Never throws. */
 function gitNet(args, dir) {
@@ -927,7 +1027,7 @@ function localSection(dir, it, cfg, stack) {
         '- `verify`: the one command that runs every check and fails when any fails. It is run from this folder through a shell; the gate runs it before every commit, for this thing and every later one.',
         '- `tools`: the programs you and later builders run to build and test, by name only (the compiler, the package tool, the test runner). The shared copy, the network and the shell are never among them.',
         '- `run`: what the person types or does to start it, exactly.',
-        '- `install`: optional; the command that puts it on this computer for good.',
+        '- `install`: optional; the command that puts it on this computer for good. It runs in a clean copy of the finished project (only committed files, nothing git ignores), so it builds or fetches whatever it needs itself.',
         'The gate refuses a commit until the file is complete. Once this thing is done the file\'s `verify` is kept by Hatch and cannot be weakened later, so make it the whole truth now.',
         'Leave the person\'s own files in this folder as they are; add the usual ignore lines for what the tools produce.');
     }
@@ -1412,6 +1512,7 @@ function ensureLineCoverage(dir) {
 }
 
 module.exports = {
+  gitFiles, gitRefs, sealed, laneMoves, landedOnly, exportTree,
   CASE_KINDS, ensureLineCoverage, proof, noteSetAside, learned,
   Invalid, DEFAULT_ITEMS, DEFAULT_CAPS, USD_CAPS, wanted, DEFAULT_VERIFY, LONG_MS, NET_MS, LIVE_MIN, STALE_CLAIM_H, TOPIC, AGENTS, TERMINAL,
   cohditDir, notesDir, readCfg, saveCfg, level, blob, emit, spoolFile, flush,

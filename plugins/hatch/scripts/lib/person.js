@@ -3,7 +3,7 @@
  * lib/person.js — how much of the person's own time a project takes, measured and never guessed.
  *
  * Two hooks feed it (hooks/hooks.json → usage.js hook):
- *   UserPromptSubmit   the person sent a message: when, how long it was, what kind. Never its words.
+ *   UserPromptSubmit   the person sent a message: when, how long it was (characters `n`, words `w`), what kind. Never its words.
  *   Stop               Claude finished its turn: when. From here the project is waiting on the person.
  *
  * A line is `{k:'said'|'stopped', ts, s, ...}`; `s` is a short hash of the session, so the lines of one sitting can be
@@ -76,7 +76,7 @@ function record(h, dir, run) {
   let rec = null;
   if (event === 'UserPromptSubmit') {
     const kind = kindOf(h.prompt, h.attachments);
-    rec = { k: 'said', ts: ml.utcNow(), s: sessionKey(h.session_id), n: String(h.prompt || '').length, kind };
+    rec = { k: 'said', ts: ml.utcNow(), s: sessionKey(h.session_id), n: String(h.prompt || '').length, w: (String(h.prompt || '').trim().match(/\S+/g) || []).length, kind };
     if (run && run.skill) rec.run = String(run.skill).slice(0, 16);
   } else if (event === 'Stop') {
     rec = { k: 'stopped', ts: ml.utcNow(), s: sessionKey(h.session_id) };

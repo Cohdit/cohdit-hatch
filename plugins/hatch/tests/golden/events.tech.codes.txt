@@ -30,4 +30,11 @@
 2026-11-01T08:29:00Z  BEAT ITEM-001 phase=building
 2026-11-01T08:30:00Z  USAGE maker ITEM-001 attrib=branch models={"claude-sonnet-5-5":{"cold1":0,"cold5":0,"cr":300000,"ctx_max":90000,"cw1":0,"cw5":50000,"in":20000,"msgs":12,"out":4000,"said":900}}
 2026-11-01T08:31:00Z  STOP cause=gate_fail_max item=ITEM-001 name=- blob=-
-2026-11-01T08:32:00Z  RUN_END outcome=stopped
+2026-11-01T08:32:00Z  PROBLEM ITEM-002 stage=check by=ai src=lens-security sev=must kind=security intro=build written=no could=build missing=no_test prevent=yes blob=77fe2b2f7eba039c
+2026-11-01T08:33:00Z  PROBLEM_WHY ITEM-002 of=d07b6e2a91c3f455 kind=not_wanted intro=idea written=vague could=dream missing=not_written prevent=unsure blob=-
+2026-11-01T08:34:00Z  PROBLEM_END ITEM-002 of=a41f0c9de2b77318 outcome=fixed fix_rounds=1 fix_tokens=93500 minutes=0 split=2 reopened=0
+2026-11-01T08:35:00Z  ITEM_SUM ITEM-002 result=done files=6 +212 -14 n_rounds=1 checks=browser_test:pass:0,checker:fail:1,gate:pass:0,lens-privacy:skipped:no_signal,lens-security:fail:1,tests:pass:0 by_role=checker:177000,lens-security:98000,maker:748000,tester:61000 minutes=3 asked=1
+2026-11-01T08:36:00Z  ESCAPE ITEM-002 of=d07b6e2a91c3f455 passed=browser_test,checker,gate,tests rule=yes catch=browser_test
+2026-11-01T08:37:00Z  MSG words=64 stage=dream type=idea field=bookings risk=personal,who_sees unsaid=on_failure,who_sees contra=no items=ITEM-001,ITEM-002
+2026-11-01T08:38:00Z  MSG_AFTER of=5e2a8813b0c94d67 asks=2 rework=d07b6e2a91c3f455 items=-
+2026-11-01T08:39:00Z  RUN_END outcome=stopped

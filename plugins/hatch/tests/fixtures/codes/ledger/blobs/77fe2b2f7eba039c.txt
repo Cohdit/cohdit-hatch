@@ -1,0 +1,2 @@
+Fault: Any signed-in person could open another person's record.
+Prevent: A platform default that scopes every read to its owner.

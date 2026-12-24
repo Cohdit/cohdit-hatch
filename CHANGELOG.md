@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.65 — builds start again, and Hatch learns who catches what (2026-12-24)
+
+- Fixed: every build stopped in seconds with "Built 0 of 0 things". Hatch's own safety check refused the builder's
+  and the runner's first step, reading their instructions. Each may now read its own instructions and nothing more.
+- Hatch keeps a record of every problem found in what it builds and who found it: a fixed check, a reviewer, you, or
+  someone using the app. It stays on your computer. Nothing new is sent anywhere.
+- For each message you type, Hatch keeps its length and a few fixed labels. Never your words, and never a summary.
+- `hatch.js problems` prints four numbers: who caught the problems, how many got past every check, how many could
+  be made impossible, and how many messages led to rework.
+- Safer tools for your own computer: a program the builder runs can no longer move any branch or change git's own
+  settings and hooks, and "share it" installs from a clean copy of the reviewed work, never from stray files.
+
 ## 0.0.64 — safer tools for your own computer (2026-12-23)
 
 - A tool for your own computer stays there. Hatch no longer makes a private online copy of it.

@@ -402,6 +402,16 @@ function main() {
     ['BEAT', 'ITEM-001', { phase: 'building' }],
     ['USAGE', 'ITEM-001', { agent: 'maker', attrib: 'branch', models: USAGE_SONNET }],
     ['STOP', 'ITEM-001', { cause: 'gate_fail_max' }],
+    // Who catches what (lib/caught.js): fixed picks only; the one blob is two general sentences a model wrote.
+    ['PROBLEM', 'ITEM-002', { stage: 'check', by: 'ai', src: 'lens-security', sev: 'must', kind: 'security', intro: 'build', intro_item: 'ITEM-002', intro_who: 'ai', written: 'no', could: 'build', missing: 'no_test', prevent: 'yes', prevent_who: 'ai',
+      blob: b('Fault: Any signed-in person could open another person\'s record.\nPrevent: A platform default that scopes every read to its owner.') }],
+    ['PROBLEM_WHY', 'ITEM-002', { of: 'd07b6e2a91c3f455', kind: 'not_wanted', intro: 'idea', intro_who: 'ai', written: 'vague', could: 'dream', missing: 'not_written', prevent: 'unsure', prevent_who: 'ai' }],
+    ['PROBLEM_END', 'ITEM-002', { of: 'a41f0c9de2b77318', outcome: 'fixed', fix_rounds: 1, fix_tokens: 93500, minutes: 0, split: 2, reopened: 0 }],
+    ['ITEM_SUM', 'ITEM-002', { result: 'done', start: hm(D, '08:12:00'), end: hm(D, '08:27:00'), files: 6, added: 212, removed: 14, n_rounds: 1, minutes: 3, asked: 1,
+      checks: 'tests:pass:0,browser_test:pass:0,checker:fail:1,lens-security:fail:1,lens-privacy:skipped:no_signal,gate:pass:0', by_role: 'maker:748000,tester:61000,checker:177000,lens-security:98000' }],
+    ['ESCAPE', 'ITEM-002', { of: 'd07b6e2a91c3f455', passed: 'tests,browser_test,checker,gate', rule: 'yes', rule_who: 'ai', catch: 'browser_test' }],
+    ['MSG', null, { words: 64, stage: 'dream', type: 'idea', field: 'bookings', risk: 'personal,who_sees', unsaid: 'who_sees,on_failure', contra: 'no', items: 'ITEM-001,ITEM-002', read: 1 }],
+    ['MSG_AFTER', null, { of: '5e2a8813b0c94d67', asks: 2, rework: 'd07b6e2a91c3f455' }],
     ['RUN_END', null, { outcome: 'stopped' }],
   ];
   rows.forEach(([code, item, f], idx) => fx.ev(code, hm(D, '08:' + two(idx + 1) + ':00'), item, f));

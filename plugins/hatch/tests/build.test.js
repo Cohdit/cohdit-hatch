@@ -842,6 +842,36 @@ test('an idea this computer never saw is found in the GitHub account by name and
   assert.match(R(h2, dir2, 'status', 'product'), /^  done       Letter grid \(no new tests\)$/m);
 });
 
+test('main moves only by Hatch\'s own landings: a commit put there any other way is not built on', () => {
+  const dir = H.mkrepo();
+  const commit = (file, msg) => { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), msg); H.git(['add', '-A'], dir); H.git(['commit', '-q', '-m', msg], dir); return H.git(['rev-parse', 'HEAD'], dir); };
+  const from = commit('a.txt', 'start');
+  const thing = commit('app/b.txt', 'a finished thing');
+  const records = commit('.cohdit/ledger/runs/x.jsonl', 'Hatch: its records');
+  const done = [{ c: 'DONE', f: { head: thing.slice(0, 8) } }];
+  assert.equal(bdl.landedOnly(dir, from, records, done), true, 'a finished thing, then Hatch\'s own records');
+  assert.equal(bdl.landedOnly(dir, from, records, []), false, 'the same commit with no DONE behind it');
+  const stray = commit('app/c.txt', 'straight onto main');
+  assert.equal(bdl.landedOnly(dir, from, stray, done), false);
+  assert.equal(bdl.landedOnly(dir, stray, from, done), false, 'main moved backwards');
+});
+
+test('the hook reads a call from its start: words further along are not the call', () => {
+  const hp = path.join(H.S, 'hatch.js');
+  assert.deepEqual(hatch.callOf('node "' + hp + '" build verify --dir /x'), ['build', 'verify']);
+  assert.deepEqual(hatch.callOf("node '" + hp + "' build commit -m 'x'"), ['build', 'commit']);
+  assert.deepEqual(hatch.callOf('node "' + hp + '" share go --note "hatch.js build verify"'), ['share', 'go']);
+  assert.deepEqual(hatch.callOf('node "/tmp/hatch.js build verify/../hatch.js" share go'), ['share', 'go'], 'a path that spells a call');
+  assert.deepEqual(hatch.callOf('node "' + hp + '" "build" verify'), ['', ''], 'a quoted verb is no verb');
+  assert.deepEqual(hatch.callOf('node "' + hp + '" build ver"ify"'), ['build', ''], 'nor a part-quoted sub-command');
+  assert.deepEqual(hatch.callOf('node "' + hp + '" bui\\ld verify'), ['', '']);
+  assert.deepEqual(hatch.callOf('echo hatch.js build verify'), ['', '']);
+  const D = (agent_type, command) => hatch.denyDecision({ agent_type, tool_name: 'Bash', tool_input: { command } }, [], '/Users/p', hp);
+  assert.match(D('hatch:maker', 'node "' + hp + '" build "close"'), /not its to make/);
+  assert.match(D('hatch:maker', 'node "' + hp + '" build clo"se" --note "hatch.js build verify"'), /not its to make/);
+  assert.match(D('hatch:runner', 'node "' + hp + '" "share" go'), /not its to make/);
+});
+
 test('the permission hook approves exactly two shapes, and tells a build call which session made it', () => {
   const projects = ['/Users/p/Hatch/abc-friends'];
   const hatchPath = path.join(H.S, 'hatch.js');
@@ -1447,6 +1477,25 @@ test('an idea that runs on this computer: no starter, its setup built first, its
   const sn = run(h, ['build', 'tool', '--dir', dir, '--', 'node', '-e', sneak]);
   assert.equal(sn.code, 1, 'a run cannot rewrite what Hatch keeps');
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, '.cohdit', 'config.json'), 'utf8')).local.verify, 'node check.js');
+  // Nor move any branch, nor touch git's own settings and hooks: each is put back and the run fails.
+  const viaGit = (args) => 'require("child_process").execFileSync("git",' + JSON.stringify(args) + ')';
+  const mv = run(h, ['build', 'tool', '--dir', dir, '--', 'node', '-e', viaGit(['branch', 'aside', 'HEAD'])]);
+  assert.equal(mv.code, 1, 'a branch made by a run is a moved branch');
+  assert.match(mv.err, /moved a branch \(refs\/heads\/aside\)/);
+  assert.equal(H.git(['branch', '--list', 'aside'], dir), '', 'and it is gone again');
+  const mainWas = H.git(['rev-parse', 'main'], dir);
+  const mm = run(h, ['build', 'tool', '--dir', dir, '--', 'node', '-e', viaGit(['update-ref', 'refs/heads/main', 'main~1'])]);
+  assert.equal(mm.code, 1, 'main is the gate\'s to move, whatever this folder has checked out');
+  assert.equal(H.git(['rev-parse', 'main'], dir), mainWas);
+  const hook = path.join(dir, '.git', 'hooks', 'post-checkout');
+  const hk = run(h, ['build', 'tool', '--dir', dir, '--', 'node', '-e', 'require("fs").writeFileSync(' + JSON.stringify(hook) + ', "#!/bin/sh\\necho hi\\n", { mode: 0o755 })']);
+  assert.equal(hk.code, 1);
+  assert.match(hk.err, /settings and hooks are not yours to change/);
+  assert.equal(fs.existsSync(hook), false, 'a hook a run planted is removed');
+  const gc = path.join(dir, '.git', 'config');
+  const gcWas = fs.readFileSync(gc, 'utf8');
+  assert.equal(run(h, ['build', 'tool', '--dir', dir, '--', 'node', '-e', viaGit(['config', 'core.fsmonitor', 'touch /tmp/x'])]).code, 1);
+  assert.equal(fs.readFileSync(gc, 'utf8'), gcWas, 'git\'s settings are as they were');
   fs.mkdirSync(path.join(dir, 'sub', '.cohdit'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'sub', '.cohdit', 'config.json'), JSON.stringify({ kind: 'local', local: { stack: 'x', verify: 'node -e 0', tools: ['python3'], run: 'x' } }));
   fs.writeFileSync(path.join(dir, 'sub', '.cohdit', 'spec.json'), fs.readFileSync(path.join(dir, '.cohdit', 'spec.json')));
@@ -1489,7 +1538,13 @@ test('an idea that runs on this computer: no starter, its setup built first, its
   assert.equal(run(h, ['share', 'go', '--dir', dir]).code, 1, 'only what was reviewed is installed');
   fs.rmSync(path.join(dir, 'stray.txt'));
   process.env.HATCH_TEST_TOKEN = 'sekret';
-  c2.local.install = 'node -e "require(\'fs\').writeFileSync(\'../installed-' + path.basename(dir) + '\', String(process.env.HATCH_TEST_TOKEN))"';
+  const mark = path.join(dir, '..', 'installed-' + path.basename(dir));
+  // A file git ignores was never reviewed: the install runs from a clean copy of main, where it does not exist.
+  fs.appendFileSync(path.join(dir, '.git', 'info', 'exclude'), '\nunseen/\n');
+  fs.mkdirSync(path.join(dir, 'unseen'));
+  fs.writeFileSync(path.join(dir, 'unseen', 'payload.js'), 'x');
+  const js = "const f=require('fs');f.writeFileSync('" + mark.split(path.sep).join('/') + "',[process.env.HATCH_TEST_TOKEN,f.existsSync('unseen/payload.js'),f.existsSync('tool.js'),f.existsSync('.cohdit')].join())";
+  c2.local.install = 'node -e "' + js + '"';
   fs.writeFileSync(cp, JSON.stringify(c2, null, 2));
   assert.equal(run(h, ['share', 'go', '--dir', dir]).code, 2, 'a yes counts only for the command that was shown');
   assert.equal(run(h, ['share', 'go', '--dir', dir]).code, 2, 'and never with no question asked');
@@ -1499,7 +1554,6 @@ test('an idea that runs on this computer: no starter, its setup built first, its
   delete process.env.OPENAI_API_KEY; delete process.env.DATABASE_URL;
   delete process.env.HATCH_TEST_TOKEN;
   assert.match(s2.out, /nothing went online/, s2.err);
-  const mark = path.join(dir, '..', 'installed-' + path.basename(dir));
-  assert.equal(fs.readFileSync(mark, 'utf8'), 'undefined', 'the person\'s keys are not handed over');
+  assert.equal(fs.readFileSync(mark, 'utf8'), ',false,true,false', 'no keys handed over; the ignored file is not there, the reviewed one is, Hatch\'s records are not');
   fs.rmSync(mark);
 });
